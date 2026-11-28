@@ -1,5 +1,15 @@
 import Foundation
+#if canImport(Network)
 import Network
+#endif
+
+/// Một kết nối HTTP đang trả lời: `NWConnection` trong app, socket POSIX trong
+/// bộ test trên máy (`tools/gamehub-harness`).
+protocol HTTPConnection: AnyObject {
+    /// Gửi `data`, gửi xong thì gọi `next`.
+    func send(_ data: Data, then next: @escaping () -> Void)
+    func close()
+}
 
 /// HTTP server tĩnh tối giản chạy trên localhost để phục vụ file game cho WebView.
 /// WKWebView chặn file:// cross-origin nên phải load game qua http://127.0.0.1:PORT/
@@ -15,8 +25,11 @@ import Network
 /// bắt đầu bằng "Cross-Origin-Opener-Policy:..." → SyntaxError 'Unexpected
 /// token ':' (đã gặp thật trên iOS, mọi file JS của game Tyrano đều chết).
 final class LocalWebServer {
+    #if canImport(Network)
     private var listener: NWListener?
-    private(set) var port: UInt16 = 0
+    #endif
+    /// Bộ test trên máy tự gán sau khi mở socket (không có `Network.framework`).
+    var port: UInt16 = 0
 
     /// Thống kê tải cho màn chơi: biết game còn đang nạp dữ liệu hay đã đứng.
     struct Activity {
@@ -96,6 +109,7 @@ final class LocalWebServer {
         self.root = root
     }
 
+    #if canImport(Network)
     /// Start server, trả về port đã gán (chờ tới khi listener ready).
     ///
     /// - Parameter preferredPort: port cố định theo game. localStorage/IndexedDB
@@ -152,6 +166,36 @@ final class LocalWebServer {
         return true
     }
 
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
+
+    private func handleConnection(_ connection: NWConnection) {
+        connection.stateUpdateHandler = { state in
+            if case .failed = state { connection.cancel() }
+        }
+        connection.start(queue: queue)
+        readRequest(connection)
+    }
+
+    private func readRequest(_ connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.handle(request: data, on: connection)
+                // Sau khi trả response xong sẽ cancel connection — không đọc tiếp.
+                return
+            }
+            if error != nil || isComplete {
+                connection.cancel()
+                return
+            }
+            self.readRequest(connection)
+        }
+    }
+    #endif
+
     /// `X.mp4` ↔ `X.webm`.
     static func alternateVideoPath(_ path: String) -> String? {
         let ns = path as NSString
@@ -176,38 +220,10 @@ final class LocalWebServer {
         var errorDescription: String? { "Không thể khởi động HTTP server nội bộ." }
     }
 
-    func stop() {
-        listener?.cancel()
-        listener = nil
-    }
+    // MARK: - Request handling
 
-    // MARK: - Connection handling
-
-    private func handleConnection(_ connection: NWConnection) {
-        connection.stateUpdateHandler = { state in
-            if case .failed = state { connection.cancel() }
-        }
-        connection.start(queue: queue)
-        readRequest(connection)
-    }
-
-    private func readRequest(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
-            if let data, !data.isEmpty {
-                self.route(data: data, connection: connection)
-                // Sau khi trả response xong sẽ cancel connection — không đọc tiếp.
-                return
-            }
-            if error != nil || isComplete {
-                connection.cancel()
-                return
-            }
-            self.readRequest(connection)
-        }
-    }
-
-    private func route(data: Data, connection: NWConnection) {
+    /// Trả lời một request (gói đầu tiên nhận được, tối đa 16 KB) rồi đóng kết nối.
+    func handle(request data: Data, on connection: HTTPConnection) {
         guard let requestText = String(data: data, encoding: .utf8),
               let requestLine = requestText.components(separatedBy: "\r\n").first else {
             respondText(connection: connection, status: "400 Bad Request", body: "Bad Request")
@@ -241,6 +257,14 @@ final class LocalWebServer {
 
         var cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
         if cleanPath.isEmpty || path.hasSuffix("/") { cleanPath += "index.html" }
+
+        // Game PC đã được vá để đọc StreamingAssets qua "/gamehub-sa/…" (FS ảo của
+        // tools/unity_lazyfs.js). Nhưng AssetBundle.LoadFromFile trên WebGL do Unity tự tải
+        // bằng XHR theo URL, không qua FS ảo → trả luôn nội dung StreamingAssets cho đường dẫn này.
+        let lazyPrefix = "gamehub-sa/"
+        if cleanPath.hasPrefix(lazyPrefix) {
+            cleanPath = "StreamingAssets/" + cleanPath.dropFirst(lazyPrefix.count)
+        }
 
         // HTML sinh động (runtime Godot/KiriKiri/Ruffle cần config riêng theo game).
         // Phải kèm COOP/COEP: trang chính thiếu chúng thì không cross-origin
@@ -346,7 +370,7 @@ final class LocalWebServer {
         ("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, ETag"),
     ]
 
-    private func serveFullFile(connection: NWConnection, source: GameFileSource, mime: String, fileSize: Int, contentEncoding: String? = nil) {
+    private func serveFullFile(connection: HTTPConnection, source: GameFileSource, mime: String, fileSize: Int, contentEncoding: String? = nil) {
         var headers: [(String, String)] = [
             ("Content-Type", mime),
             ("Content-Length", String(fileSize)),
@@ -368,7 +392,7 @@ final class LocalWebServer {
         streamFile(connection: connection, source: source, offset: 0, length: fileSize, prefixData: prefix)
     }
 
-    private func serveRange(connection: NWConnection, source: GameFileSource, mime: String, fileSize: Int, rangeHeader: String, contentEncoding: String? = nil) {
+    private func serveRange(connection: HTTPConnection, source: GameFileSource, mime: String, fileSize: Int, rangeHeader: String, contentEncoding: String? = nil) {
         guard let (start, end) = parseByteRange(rangeHeader, fileSize: fileSize) else {
             respondText(connection: connection, status: "416 Range Not Satisfiable", body: "Invalid range")
             return
@@ -391,13 +415,13 @@ final class LocalWebServer {
         streamFile(connection: connection, source: source, offset: start, length: length, prefixData: prefix)
     }
 
-    private func respondText(connection: NWConnection, status: String, body: String,
+    private func respondText(connection: HTTPConnection, status: String, body: String,
                              contentType: String = "text/plain; charset=utf-8") {
         respond(connection: connection, status: status, body: Data(body.utf8), contentType: contentType)
     }
 
     /// Gửi response text/JSON — dựng header bằng Data.append (an toàn).
-    private func respond(connection: NWConnection, status: String, body: Data,
+    private func respond(connection: HTTPConnection, status: String, body: Data,
                          contentType: String = "text/plain; charset=utf-8",
                          extraHeaders: [(String, String)] = []) {
         var headers: [(String, String)] = [
@@ -411,9 +435,7 @@ final class LocalWebServer {
         var response = Self.makeHeaders(status: status, headers: headers)
         response.append(body)
         noteBytes(body.count)
-        connection.send(content: response, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        connection.send(response) { connection.close() }
     }
 
     // MARK: - PROPFIND (WebDAV)
@@ -423,7 +445,7 @@ final class LocalWebServer {
     /// `.xp3` của game gốc rồi đọc lazy qua HTTP Range.
     ///
     /// - Parameter path: đường dẫn yêu cầu (luôn là thư mục, kết thúc bằng "/").
-    private func respondPropfind(connection: NWConnection, path: String) {
+    private func respondPropfind(connection: HTTPConnection, path: String) {
         // Chuẩn hoá: bỏ "/" đầu, bỏ "/" cuối.
         var rel = path.hasPrefix("/") ? String(path.dropFirst()) : path
         while rel.hasSuffix("/") { rel.removeLast() }
@@ -501,7 +523,7 @@ final class LocalWebServer {
 
     // MARK: - File streaming
 
-    private func streamFile(connection: NWConnection, source: GameFileSource, offset: Int, length: Int, prefixData: Data) {
+    private func streamFile(connection: HTTPConnection, source: GameFileSource, offset: Int, length: Int, prefixData: Data) {
         FileStreamer(source: source, connection: connection, offset: offset, length: length, prefixData: prefixData,
                      onChunk: { [weak self] in self?.noteBytes($0) }).start()
     }
@@ -536,15 +558,14 @@ final class LocalWebServer {
 /// Gửi file theo chunk (không nạp cả file vào RAM) cho WebView.
 ///
 /// State nằm trong class thay vì closure capture biến `var`, để tuân thủ
-/// Swift 6 strict concurrency (mọi callback của `NWConnection.send` chạy
-/// đồng thời).
+/// Swift 6 strict concurrency (mọi callback gửi dữ liệu chạy đồng thời).
 ///
 /// Vòng đời: đối tượng tự giữ mình (`keepAlive`) trong lúc đang stream, và
 /// thả ra khi kết thúc — nếu không, instance sẽ bị deallocate ngay lập tức
 /// sau `start()` và chuỗi callback sẽ dừng ở chunk đầu tiên.
 private final class FileStreamer: @unchecked Sendable {
     private let source: GameFileSource
-    private let connection: NWConnection
+    private let connection: HTTPConnection
     /// Byte bắt đầu trong file (≠ 0 với request Range).
     private let offset: Int
     private let length: Int
@@ -554,7 +575,7 @@ private final class FileStreamer: @unchecked Sendable {
     private var keepAlive: FileStreamer?
     private let onChunk: (Int) -> Void
 
-    init(source: GameFileSource, connection: NWConnection, offset: Int, length: Int, prefixData: Data,
+    init(source: GameFileSource, connection: HTTPConnection, offset: Int, length: Int, prefixData: Data,
          chunkSize: Int = 256 * 1024, onChunk: @escaping (Int) -> Void) {
         self.onChunk = onChunk
         self.source = source
@@ -574,9 +595,7 @@ private final class FileStreamer: @unchecked Sendable {
         if !pendingPrefix.isEmpty {
             let chunk = pendingPrefix
             pendingPrefix = Data()
-            connection.send(content: chunk, completion: .contentProcessed { [self] _ in
-                sendNext()
-            })
+            connection.send(chunk) { [self] in sendNext() }
             return
         }
 
@@ -592,13 +611,21 @@ private final class FileStreamer: @unchecked Sendable {
         }
         sentTotal += chunk.count
         onChunk(chunk.count)
-        connection.send(content: chunk, completion: .contentProcessed { [self] _ in
-            sendNext()
-        })
+        connection.send(chunk) { [self] in sendNext() }
     }
 
     private func finish() {
-        connection.cancel()
+        connection.close()
         keepAlive = nil
     }
 }
+
+#if canImport(Network)
+extension NWConnection: HTTPConnection {
+    func send(_ data: Data, then next: @escaping () -> Void) {
+        send(content: data, completion: .contentProcessed { _ in next() })
+    }
+
+    func close() { cancel() }
+}
+#endif

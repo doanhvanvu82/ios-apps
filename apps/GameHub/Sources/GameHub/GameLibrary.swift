@@ -454,36 +454,6 @@ final class GameLibrary: ObservableObject {
         return gamesRoot.appendingPathComponent(game.folderName, isDirectory: true)
     }
 
-    /// Tạo gốc tài nguyên để phục vụ file game cho WebView.
-    ///
-    /// - Game trong thư mục thường → gốc là thư mục chứa `index.html`.
-    /// - Game đóng gói NW.js/Electron → gốc là archive `.asar` (đọc trực tiếp,
-    ///   không giải nén 800MB ra đĩa).
-    func resourceRoot(for game: GameInfo) throws -> GameResourceRoot {
-        let base = gameDirectory(for: game)
-
-        if game.isAsar {
-            do {
-                return try GameResourceRoot(packedGameIn: base)
-            } catch {
-                throw GameLibraryError.missingArchive
-            }
-        }
-
-        if let entryPath = game.entryPath, entryPath != "." {
-            return try GameResourceRoot(gameDirectory: base.appendingPathComponent(entryPath, isDirectory: true))
-        }
-        return try GameResourceRoot(gameDirectory: base)
-    }
-
-    enum GameLibraryError: LocalizedError {
-        case missingArchive
-
-        var errorDescription: String? {
-            "Không tìm thấy gói game (.asar hoặc zip trong .exe)."
-        }
-    }
-
     // MARK: - Metadata + cache danh sách game (persist)
 
     private func loadMetadata() {
