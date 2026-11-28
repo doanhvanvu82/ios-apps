@@ -328,6 +328,23 @@ final class DriveClient {
         }
     }
 
+    /// Access token hiện tại (đã refresh nếu hết hạn) — dùng cho background
+    /// session cần token ngay lúc tạo task.
+    func currentAccessToken() async throws -> String {
+        try await tokens.validAccessToken(for: account)
+    }
+
+    /// Hỏi trạng thái session resumable: server trả Range: bytes=0-N đã nhận.
+    /// Trả -1 nếu session đã hoàn tất (server trả 200/201 kèm file JSON).
+    func resumableAcked(uploadURL: String, totalSize: Int64) async throws -> Int64 {
+        try await queryResumableAcked(uploadURL: uploadURL, totalSize: totalSize)
+    }
+
+    /// Chốt session resumable (server đã nhận đủ) → metadata file.
+    func resumableStatus(uploadURL: String, totalSize: Int64) async throws -> DriveFile {
+        try await queryResumableStatus(uploadURL: uploadURL, totalSize: totalSize)
+    }
+
     /// Mở session resumable rồi GIAO file cho background URLSession (daemon
     /// nsurlsessiond upload — kill app vẫn chạy). Trả true nếu đã giao nền.
     func startBackgroundUpload(fileURL: URL, name: String, parentID: String, appProperties: [String: String]?, path: String, partIndex: Int, partSize: Int64) async throws -> Bool {

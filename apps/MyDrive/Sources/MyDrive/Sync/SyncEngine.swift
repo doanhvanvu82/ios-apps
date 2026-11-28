@@ -124,9 +124,46 @@ final class SyncEngine: ObservableObject {
         shared.syncNow()
     }
 
-    private func startSync() {
-        guard syncTask == nil else { return }
+    /// iOS đánh thức app vì transfer nền xong: chạy 1 vòng sync (ghép file, giao
+    /// lô tải kế tiếp) rồi mới gọi `done`. Báo xong sớm thì iOS đóng băng app
+    /// trước khi lô kế tiếp được giao. Giới hạn ~25 giây vì iOS chỉ cho cỡ đó.
+    static func syncThenComplete(_ done: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            let engine = shared
+            engine.debounceTimer?.invalidate()
+            // Luôn chạy 1 vòng MỚI (kể cả khi đang có syncTask) — nếu không,
+            // lô tải kế tiếp không bao giờ được giao.
+            engine.startSync(force: true)
+            let task = engine.syncTask
+            let box = CompletionBox(done)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { box.finish() }
+            Task {
+                await task?.value
+                await MainActor.run { box.finish() }
+            }
+        }
+    }
+
+    /// Bọc completion để chỉ chạy đúng 1 lần (nhiều đường gọi: timeout + task).
+    private final class CompletionBox {
+        private let lock = NSLock()
+        private var done = false
+        private let action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        func finish() {
+            lock.lock()
+            if done { lock.unlock(); return }
+            done = true
+            lock.unlock()
+            action()
+        }
+    }
+
+    private func startSync(force: Bool = false) {
+        guard force || syncTask == nil else { return }
         guard !accounts.accounts.isEmpty else { return }
+        // Hủy task cũ nếu có (force = true từ background wakeup).
+        syncTask?.cancel()
         syncTask = Task { [weak self] in
             await self?.runSync()
             await MainActor.run { [weak self] in
@@ -640,16 +677,52 @@ final class SyncEngine: ObservableObject {
         guard !toPull.isEmpty else { return }
         AppLog.log("sync", "⬇️ Cần tải về \(toPull.count) file…")
 
-        for (i, item) in toPull.enumerated() {
-            guard !Task.isCancelled else { return }
-            await setPhase(.working("Đang tải về \(item.node.name) (\(i + 1)/\(toPull.count))…"))
-            do {
-                try await downloadFile(path: item.path, node: item.node)
-                store.notifyChanged()   // UI reload để thấy file vừa tải về
-            } catch {
-                AppLog.log("sync", "❌ Không tải được \(item.path): \(error.localizedDescription)")
+        // Tải NỀN: giao part cho daemon nsurlsessiond (app đóng vẫn tải tiếp),
+        // part xong nằm ở DownloadStaging; đủ part thì ghép vào mirror.
+        // Chỉ giao tới giới hạn: iOS chỉ giữ được vài chục transfer đồng thời,
+        // giao quá nhiều → task bị hủy hàng loạt + nghẽn Wi-Fi (YouTube/TikTok
+        // không load được). Giới hạn 8 task đồng thời cho nền, ưu tiên Wi-Fi.
+        let maxInFlight = 8
+        var assembled = 0
+        var handed = 0
+        outer: for item in toPull {
+            guard !Task.isCancelled else { break }
+            guard let parts = item.node.parts, !parts.isEmpty else { continue }
+            let fm = FileManager.default
+            let staged = parts.map { fm.fileExists(atPath: DownloadStaging.url(path: item.path, partIndex: $0.index).path) }
+            if staged.allSatisfy({ $0 }) {
+                do {
+                    try assembleStaged(path: item.path, node: item.node)
+                    assembled += 1
+                    store.notifyChanged()
+                } catch {
+                    AppLog.log("sync", "❌ Không ghép được \(item.path): \(error.localizedDescription)")
+                }
+                continue
+            }
+            for (part, isStaged) in zip(parts, staged) where !isStaged {
+                guard handed < maxInFlight else { break outer }
+                guard let id = part.driveFileId else { continue }
+                if await BackgroundDownloader.shared.start(
+                    email: part.accountEmail, path: item.path, partIndex: part.index,
+                    partSize: part.size, driveFileId: id
+                ) {
+                    handed += 1
+                }
             }
         }
+        AppLog.log("sync", "⬇️ Tải nền: giao \(handed) job, ghép \(assembled) file, còn \(toPull.count) chờ")
+        await setPhase(.working("Đang tải nền \(handed) file…"))
+    }
+
+    /// Ghép các part đã tải (DownloadStaging) thành file trong mirror.
+    private func assembleStaged(path: String, node: IndexNode) throws {
+        let parts = node.parts ?? []
+        let destURL = store.url(for: path.components)
+        try FileManager.default.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let urls = parts.map { (url: DownloadStaging.url(path: path, partIndex: $0.index), size: $0.size) }
+        try Chunker.assemble(parts: urls, to: destURL)
+        AppLog.log("sync", "✅ Đã ghép \(node.name) (\(parts.count) parts)")
     }
 
     /// Tải 1 file (đủ parts → nối).

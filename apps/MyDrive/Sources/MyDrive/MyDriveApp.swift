@@ -45,6 +45,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
+        // Session tải nền (mỗi account một identifier) do BackgroundDownloader giữ.
+        if BackgroundDownloader.shared.handleEvents(identifier: identifier, completion: completionHandler) {
+            return
+        }
         BackgroundUploader.pendingCompletion = completionHandler
         _ = BackgroundUploader.shared   // ép dựng session + loadJobs
     }
