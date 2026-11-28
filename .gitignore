@@ -31,7 +31,7 @@ source/*.png
 mods/*/work/
 mods/*/out/
 mods/*/source.env
-# IPA gốc / đã giải mã (YouTube, Cherry Tale…) không commit
+# IPA gốc / đã giải mã (YouTube…) không commit
 /*.ipa
 
 # --- OS ---

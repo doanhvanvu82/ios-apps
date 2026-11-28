@@ -10,7 +10,7 @@
 #   CONTINUE_ON_ERROR=1 toolkit/build_all.sh  # lỗi một mục vẫn build tiếp (CI)
 #
 # Danh sách loại trừ: build-exclude.txt ở gốc repo (mỗi dòng một mục, có thể
-# ghi tên thư mục `cherrytale` hoặc đường dẫn `mods/cherrytale`; dòng bắt đầu
+# ghi tên thư mục `youtube` hoặc đường dẫn `mods/youtube`; dòng bắt đầu
 # bằng # là ghi chú). Mục bị loại trừ được báo "skip", không tính là lỗi.
 #
 # Mod cần IPA gốc: dùng biến IPA, IPA_URL, hoặc file mods/<tên>/source.env

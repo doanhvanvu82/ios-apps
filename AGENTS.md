@@ -34,9 +34,9 @@ App hiện có: `apps/GameHub` (chơi game PC trên iPhone; dữ liệu build ga
 đè lên bong bóng thoại),
 `apps/MyDrive` (client Google Drive: upload nền bằng background URLSession, đồng bộ thư mục).
 
-Mod: `mods/youtube` (chặn quảng cáo + phát nền/PiP cho YouTube 21.44.4: tiêm dylib ObjC++ vào IPA đã giải mã),
-`mods/cherrytale` (game IL2CPP — mod tĩnh, **loại trừ** khỏi build tự động/CI). Mod cần IPA gốc (không nằm trong repo):
-`IPA=/đường/dẫn/…` hoặc `IPA_URL=…` (file `mods/<mod>/source.env`, không commit). Chi tiết: `mods/youtube/README.md`.
+Mod: `mods/youtube` (chặn quảng cáo + phát nền/PiP cho YouTube 21.44.4: tiêm dylib ObjC++ vào IPA đã giải mã).
+Mod cần IPA gốc (không nằm trong repo): `IPA=/đường/dẫn/…` hoặc `IPA_URL=…` (file `mods/<mod>/source.env`, không commit).
+Chi tiết: `mods/youtube/README.md`.
 
 ## Môi trường build (đã cài sẵn)
 
@@ -83,8 +83,7 @@ mods/youtube/build.sh --check  # exit 3 nếu thiếu IPA gốc (build_all.sh d�
 - **Không vá code trong `__TEXT`**: bản ký Ksign có `CS_HARD|CS_KILL` — sửa code sau khi ký thì kernel giết app.
   Hook bằng method swizzling ObjC runtime trong dylib; chỉ chèn `LC_LOAD_DYLIB` vào **padding header**
   (`tools/inject_dylib.py`), không dựng lại `__LINKEDIT` (LIEF `add_library` làm hỏng bind/chained fixups của app lớn).
-- `toolkit/build_all.sh [apps|mods]` build mọi app + mod; `build-exclude.txt` (gốc repo) loại trừ mục không build tự động
-  (hiện: `cherrytale` — cần IPA 1,4 GB + dump.cs sinh trên máy).
+- `toolkit/build_all.sh [apps|mods]` build mọi app + mod; `build-exclude.txt` (gốc repo) loại trừ mục không build tự động.
 - CI: `.github/workflows/build.yml` build app + mod, upload artifact `ipa-<run>`; publish tay bằng workflow_dispatch
   (`publish=true`). IPA YouTube gốc giữ ở repo private `doanhvanvu82/ios-mod-sources`, CI tải bằng
   `secrets.SOURCE_IPA_TOKEN` (hoặc đặt `secrets.YOUTUBE_IPA_URL`).
@@ -115,6 +114,9 @@ Chứng chỉ dùng để ký có thể bị thu hồi → app không mở đư�
 - Dependency SwiftPM khai báo system library (vd `zlib`) sẽ link nhầm thư viện Linux → vendor vào `Vendor/` và bỏ phần đó
   (xem `apps/GameHub/Package.swift`).
 - Không chạy được app/simulator trên máy này: kiểm tra bằng build thành công + `unzip -l` IPA; hành vi thực tế do người dùng thử trên iPhone.
+  Riêng GameHub: `apps/GameHub/tools/gamehub-harness/run.py` chạy mã server/script thật của app trên Linux + WebKit 27.2
+  (Playwright) → ảnh chụp, lỗi JS, RAM từng game — test game trước khi nhờ người dùng thử. Mã dùng chung với bộ test
+  chỉ được import Foundation (`GameLaunch`, `LocalWebServer`, `PageScripts`…).
   Riêng Mangalate: `apps/Mangalate/tools/e2e/run.py <thư mục chứa chapter>` chạy content script thật trên Chromium,
   OCR bằng RapidOCR (venv `.state/mangalate-venv`) thay Vision + phân tích pixel của appex biên dịch cho Linux
   (`tools/native-harness/build.sh`; `PageAnalyzer`/`PixelGrid` chỉ import Foundation) → ảnh trước/sau từng trang trong
@@ -146,12 +148,13 @@ Chứng chỉ dùng để ký có thể bị thu hồi → app không mở đư�
 - Safari Web Extension: `storage.session` trên iOS báo "Exceeded storage quota" dù chỉ vài KB → dùng `storage.local`.
 - Safari Web Extension: Safari đọc background/content script không có charset thành Latin-1 → file JS có chữ không phải ASCII
   phải bắt đầu bằng BOM UTF-8 (xem `apps/AdsBlocker/tests/encoding.test.js`).
-- **iOS 27.2 + app cài sideload: chọn thư mục/tệp ngoài container luôn trả rỗng.** `UIDocumentPickerViewController` (mọi
-  biến thể API, kể cả chọn file) log `didPickDocumentURLs … empty array` + `Could not resolve bookmark. Cocoa 257`; app
+- **iOS 27.2 + app cài sideload: mở tại chỗ thư mục/tệp ngoài container luôn trả rỗng.** `UIDocumentPickerViewController`
+  (`asCopy: false`, kể cả chọn file) log `didPickDocumentURLs … empty array` + `Could not resolve bookmark. Cocoa 257`; app
   App Store (a-Shell) và app cài bằng Xcode thì chọn bình thường (xem seedds/nxnative#1148). Không sửa được bằng code hay
   SDK/Info.plist — dùng thư mục mặc định trong container (`Documents/GameHub/Games`, xem `apps/GameHub`); giữ bản gốc dữ
-  liệu người dùng ở ngoài app và copy vào container thay vì move. MyDrive 1.24 thực tế chọn được file lẫn folder từ
-  picker (app sideload) — ghi chép ban đầu này có thể chỉ đúng với một số nguồn mở (Files app nội bộ…).
+  liệu người dùng ở ngoài app và copy vào container thay vì move. Picker FILE `asCopy: true` vẫn chạy (MyDrive) vì iOS
+  tự chép file vào app; chỉ mở tại chỗ (folder, `asCopy: false`) hỏng. Bản cài qua Xcode (App ID cụ thể) chọn được folder
+  → nghi do profile wildcard (`TEAMID.*`) của chứng chỉ ký lại, chưa kiểm chứng.
 - **`UIDocumentPickerViewController` chọn THƯ MỤC phải `asCopy: false`** — `asCopy: true` với content type `.folder`
   ném exception ngay khi tạo picker → app crash. File (`.data`) mới được copy; folder chỉ được mở tại chỗ (nhận URL
   security-scoped, caller tự copy cả cây rồi `stopAccessingSecurityScopedResource`, đừng xoá URL đó — là thư mục thật

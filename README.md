@@ -23,7 +23,6 @@ Mod tiêm dylib vào IPA **có sẵn** (tải từ máy đã giải mã), không
 | Mod | Bundle ID | Mô tả |
 |---|---|---|
 | [youtube](mods/youtube) | `vn.vudv.youtube.mod` | Chặn quảng cáo + phát nền/PiP cho YouTube 21.44.4 (dylib ObjC++) |
-| [cherrytale](mods/cherrytale) | `vn.vudv.cherrytale.mod` | Game IL2CPP — mod tĩnh, loại trừ khỏi build tự động (`build-exclude.txt`) |
 
 IPA gốc không nằm trong repo: đặt `IPA=/đường/dẫn/…` hoặc `IPA_URL=…` trong `mods/<mod>/source.env`
 (không commit). Mod cũng nằm trong source Ksign như app.
