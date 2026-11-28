@@ -12,7 +12,7 @@
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker.png",
       "tintColor": "#738CFF",
       "version": "1.72",
-      "versionDate": "2026-11-18",
+      "versionDate": "2026-11-28",
       "versionDescription": "Build 72",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.72-72.ipa",
       "size": 2009504,
@@ -20,7 +20,7 @@
         {
           "version": "1.72",
           "buildVersion": "72",
-          "date": "2026-11-18T03:14:01+00:00",
+          "date": "2026-11-28T14:48:33+00:00",
           "localizedDescription": "Build 72",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.72-72.ipa",
           "size": 2009504
@@ -39,19 +39,19 @@
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub.png",
       "tintColor": "#738CFF",
-      "version": "2.30",
-      "versionDate": "2026-11-08",
-      "versionDescription": "Build 130",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.30-130.ipa",
-      "size": 74762213,
+      "version": "2.32",
+      "versionDate": "2026-11-28",
+      "versionDescription": "Build 132",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.32-132.ipa",
+      "size": 74794708,
       "versions": [
         {
-          "version": "2.30",
-          "buildVersion": "130",
-          "date": "2026-11-08T16:54:56+00:00",
-          "localizedDescription": "Build 130",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.30-130.ipa",
-          "size": 74762213
+          "version": "2.32",
+          "buildVersion": "132",
+          "date": "2026-11-28T14:48:33+00:00",
+          "localizedDescription": "Build 132",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.32-132.ipa",
+          "size": 74794708
         }
       ],
       "appPermissions": {
@@ -68,7 +68,7 @@
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate.png",
       "tintColor": "#738CFF",
       "version": "1.78",
-      "versionDate": "2026-11-13",
+      "versionDate": "2026-11-28",
       "versionDescription": "Build 78",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.78-78.ipa",
       "size": 377970,
@@ -76,7 +76,7 @@
         {
           "version": "1.78",
           "buildVersion": "78",
-          "date": "2026-11-13T08:45:24+00:00",
+          "date": "2026-11-28T14:48:33+00:00",
           "localizedDescription": "Build 78",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.78-78.ipa",
           "size": 377970
@@ -95,19 +95,19 @@
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive.png",
       "tintColor": "#738CFF",
-      "version": "2.04",
-      "versionDate": "2026-11-08",
-      "versionDescription": "Build 104",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.04-104.ipa",
-      "size": 1140069,
+      "version": "2.11",
+      "versionDate": "2026-11-28",
+      "versionDescription": "Build 111",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.11-111.ipa",
+      "size": 1196762,
       "versions": [
         {
-          "version": "2.04",
-          "buildVersion": "104",
-          "date": "2026-11-08T16:54:56+00:00",
-          "localizedDescription": "Build 104",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.04-104.ipa",
-          "size": 1140069
+          "version": "2.11",
+          "buildVersion": "111",
+          "date": "2026-11-28T14:48:33+00:00",
+          "localizedDescription": "Build 111",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.11-111.ipa",
+          "size": 1196762
         }
       ],
       "appPermissions": {
