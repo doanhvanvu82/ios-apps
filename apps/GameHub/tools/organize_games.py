@@ -40,6 +40,8 @@ STATUS = "--status" in sys.argv
 
 # 2-DaBuildLai là OUTPUT của build — chỉ liệt kê, không phân loại lại.
 BUILT_GROUP = "2-DaBuildLai"
+BUILT_SUBGROUPS = {"DaChoiDuoc": "DaChoiDuoc — đã test, chơi ổn định",
+                   "ChuaChoiDuoc": "ChuaChoiDuoc — đã test, còn lỗi"}
 GROUPS = ("1-ChoiDungTrucTiep", "2-DaBuildLai", "2-CanBuildLai", "3-ChuaChoiDuoc")
 GROUP_PREFIX = ("1-", "2-", "3-")
 
@@ -240,13 +242,20 @@ def scan():
             if entry == BUILT_GROUP:
                 # Output của build_all.sh — chỉ liệt kê, KHÔNG phân loại lại
                 # (detector sẽ nhìn thấy index.html và tưởng là game web gốc).
+                # Nhóm con sau khi test trên harness: DaChoiDuoc / ChuaChoiDuoc; game ở gốc = chưa test.
+                built = []
                 for sub in sorted(os.listdir(p)):
                     sp = os.path.join(p, sub)
+                    if sub in BUILT_SUBGROUPS:
+                        built += [(BUILT_SUBGROUPS[sub], x, os.path.join(sp, x)) for x in sorted(os.listdir(sp))]
+                    else:
+                        built.append(("builtWeb — chưa test", sub, sp))
+                for eng, sub, sp in built:
                     if not os.path.isdir(sp):
                         continue
                     games.append({
                         "name": sub, "path": sp, "current": entry,
-                        "target": entry, "eng": "builtWeb",
+                        "target": entry, "eng": eng,
                         "reason": "bản web đã build — output của tools/build_all.sh",
                         "is_new": False,
                     })

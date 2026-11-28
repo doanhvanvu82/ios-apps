@@ -26,6 +26,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GAMES_DIR="${GAMES_DIR:-$HOME/Documents/Game/2-CanBuildLai}"
 # Nơi xuất bản web chơi được — copy thư mục này vào iPhone là chơi.
 OUT_BASE="${OUT_BASE:-$HOME/Documents/Game/2-DaBuildLai}"
+# Nhóm con sau khi test trên harness (game mới build xong nằm ở gốc OUT_BASE).
+OUT_GROUPS=(DaChoiDuoc ChuaChoiDuoc)
 # Nơi chứa file trung gian (project Unity export, mono-src, NSIS tmp…)
 WORK_BASE="${WORK_BASE:-$HOME/Documents/Code/ios/apps/GameHub/workspace}"
 ONLY=""
@@ -196,9 +198,17 @@ for d in "$GAMES_DIR"/*/; do
         continue
     fi
 
+    # Bản web đã được xếp vào 2-DaBuildLai/DaChoiDuoc|ChuaChoiDuoc (sau khi test) → build lại
+    # ghi đè đúng chỗ đó, không tạo bản thứ hai ở gốc.
+    group_dir="$OUT_BASE"
+    for sub in "${OUT_GROUPS[@]}"; do
+        [ -d "$OUT_BASE/$sub/$name" ] && group_dir="$OUT_BASE/$sub"
+    done
+    for k in "${!OUTDIR[@]}"; do OUTDIR[$k]="$group_dir"; done
+
     # Đã có bản web → bỏ qua (Unity build mất vài phút mỗi game). Chỉ định
     # --only <tên> hoặc --force là muốn build lại.
-    if [ "$FORCE" = 0 ] && [ -z "$ONLY" ] && [ -f "$OUT_BASE/$name/index.html" ]; then
+    if [ "$FORCE" = 0 ] && [ -z "$ONLY" ] && [ -f "$group_dir/$name/index.html" ]; then
         [ "$LIST" = 1 ] || printf "\n• %s — đã build, bỏ qua (--force để build lại)\n" "$name"
         continue
     fi
@@ -240,6 +250,13 @@ for d in "$GAMES_DIR"/*/; do
                 || { echo "  ❌ Extract lỗi — xem $LOG_DIR/$name.extract.log"; continue; }
         fi
         python3 "$SCRIPT_DIR/unity_missing_plugins.py" "$proj/ExportedProject" "$src" || true
+        # AssetRipper không export StreamingAssets; project dựng từ bản trước (tái dùng) cũng thiếu.
+        sa_src="$(find "$src" -maxdepth 3 -type d -name StreamingAssets 2>/dev/null | head -1)"
+        if [ -n "$sa_src" ] && [ -n "$(find "$sa_src" -type f 2>/dev/null | head -1)" ] \
+           && [ ! -d "$proj/ExportedProject/Assets/StreamingAssets" ]; then
+            cp -a "$sa_src" "$proj/ExportedProject/Assets/StreamingAssets"
+            echo "  → StreamingAssets: chép $(du -sh "$sa_src" | cut -f1) từ game"
+        fi
         if run_progress unity_phase build_unity "$proj" && [ -f "${OUTDIR[unityWebGL]}/$name/index.html" ]; then
             echo "  ✅ Unity WebGL: ${OUTDIR[unityWebGL]}/$name"
             # Đã có bản web → bỏ project trung gian (vài GB/game). Cần build lại
@@ -329,6 +346,6 @@ done
 
 [ "$LIST" = 1 ] && exit 0
 say "Tổng kết — bản web nằm ở $OUT_BASE"
-n=$(ls -d "$OUT_BASE"/*/ 2>/dev/null | wc -l)
+n=$(find "$OUT_BASE" -mindepth 2 -maxdepth 3 -name index.html 2>/dev/null | wc -l)
 printf "  2-DaBuildLai: %s game\n" "$n"
 printf "  Tổng thời gian: %s\n" "$(fmt_time "$SECONDS")"

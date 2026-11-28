@@ -41,7 +41,7 @@ echo "→ Output : $OUT"
 # 1. Runtime
 cp "$RUNTIME"/index.html "$RUNTIME"/index.js "$RUNTIME"/index.wasm \
    "$RUNTIME"/vlfs.js "$RUNTIME"/assets.zip "$RUNTIME"/index.worker.js "$OUT"/
-for extra in manifest.webmanifest sw.js; do
+for extra in jszip.min.js manifest.webmanifest sw.js; do
     [ -f "$RUNTIME/$extra" ] && cp "$RUNTIME/$extra" "$OUT"/
 done
 

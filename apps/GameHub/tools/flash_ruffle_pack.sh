@@ -122,7 +122,7 @@ cat > "$OUT/index.html" <<EOF
 <style>
   html, body { margin:0; padding:0; height:100%; background:#000; overflow:hidden; }
   #container { display:flex; align-items:center; justify-content:center; height:100%; }
-  ruffle-player { width:100%; height:100%; }
+  ruffle-embed, ruffle-object, ruffle-player { width:100%; height:100%; }
   #status { position:fixed; top:8px; left:8px; color:#8f8; font:12px monospace; z-index:10; }
 </style>
 </head>
@@ -136,9 +136,9 @@ cat > "$OUT/index.html" <<EOF
 <script>
   window.addEventListener("load", () => {
     const status = document.getElementById("status");
-    // Ruffle self-hosted polyfill sẽ thay <embed> bằng <ruffle-player>.
+    // Ruffle self-hosted polyfill thay <embed> bằng <ruffle-embed> (bản cũ: <ruffle-player>).
     setTimeout(() => {
-      const p = document.querySelector("ruffle-player");
+      const p = document.querySelector("ruffle-embed, ruffle-object, ruffle-player");
       if (p) {
         status.textContent = "Đang chạy: $MAIN_NAME";
         // ẩn thông báo sau 5 giây

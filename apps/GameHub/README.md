@@ -56,6 +56,8 @@ tra cứu fallback vào `Bundle/Runtime/<engine>/` khi không có trong thư m�
 - **Log riêng mỗi game**: khi đang chơi, mọi dòng log được ghi kèm vào `Documents/GameHub/logs/games/<tên thư mục game>.log` (giữ 3000 dòng cuối, mỗi lần mở game có dòng `▶︎ Mở game`). Màn log có lựa chọn "Game này / Toàn app"; xem lại sau khi thoát qua nút "Xem log của game" trong sheet thông tin.
 - Video: game xin `X.mp4` mà chỉ có `X.webm` (hoặc ngược lại) thì server trả file còn lại.
 - Test RPG Maker trên máy: `GH_NO_RUNTIME=1 tools/gamehub_sim_server.py <game-dir> [port]`.
+- **Test mọi engine trên máy bằng mã thật của app + WebKit**: `tools/gamehub-harness/run.py [game-dir…]`
+  (ảnh chụp, lỗi JS, RAM từng game → `.state/harness/…/report.md`; xem `tools/gamehub-harness/README.md`).
 
 ### Ren'Py bản PC (không build lại)
 
@@ -144,6 +146,18 @@ game.exe  --AssetRipper-->  project Unity  --unity_build_webgl.sh-->  WebGL  -->
 | `Cannot create required material because shader is null` (runtime crash) | Asset `UniversalRenderPipelineGlobalSettings` không được đăng ký → Unity **loại khỏi build** → các shader của URP (CoreBlit, Sampling, BlitHDROverlay, Light2D…) thành null | `tools/register_global_settings.cs` gọi `EditorGraphicsSettings.SetRenderPipelineGlobalSettingsAsset()`; `tools/fix_always_included_shaders.py` thêm shader chỉ được tham chiếu bởi pipeline settings vào `m_AlwaysIncludedShaders` |
 
 > **Không cần Unity license** cho tới bước build player — editor chỉ báo warning `com.unity.editor.headless was not found`.
+
+### Lỗi runtime của game PC trên WebGL (tự vá khi build)
+
+| Triệu chứng | Nguyên nhân | Cách xử lý |
+|---|---|---|
+| `DirectoryNotFoundException: '/http://127.0.0.1…/StreamingAssets/…'` | Game đọc StreamingAssets bằng `File`/`Directory`/`AssetBundle.LoadFromFile`; trên WebGL đường dẫn này là URL | Sau khi build, mọi tệp StreamingAssets được gắn lazy vào `/gamehub-sa` (`tools/unity_lazyfs.js` → `gamehub_lazyfs.js` + `StreamingAssets/gh_lazy.json`, đọc theo Range `?gh_b64=1`, LRU 48 MB); `unity_webgl_runtime_fixes.py` đổi `streamingAssetsPath` → `"/gamehub-sa"` trong file dùng API file (bỏ qua file có `UnityWebRequest`/`WWW`/`Uri`) |
+| `AssetBundle … not built with the right version or build target` | Bundle build cho StandaloneWindows64 | `tools/unity_retarget_bundles.py` (UnityPy): sửa target trong metadata thành WebGL (20), nén lại LZ4 theo khối |
+| `Caching::IsVersionCached` non-existent / `WebGLPlayer does not support synchronous Addressable loading` | DLL Addressables bản PC + `WaitForCompletion` | `tools/GameHubLazyBundles.cs` cho Addressables đọc bundle như file; `tools/addressables_sync_webgl.cs` (Cecil) bỏ chặn `WaitForCompletion`, bỏ CRC, và cho `LoadAsset*Async` nạp đồng bộ trước (chờ `AssetBundleRequest.asset` đồng bộ treo trên WebGL nếu asset chưa nạp) |
+| `PlatformNotSupportedException` ở `DynamicMethod`/`DefineDynamicAssembly` | Newtonsoft.Json / Odin Serializer bản JIT | Newtonsoft: xoá DLL, dùng package `com.unity.nuget.newtonsoft-json` (bản AOT). Odin: `tools/patch_return_bool.cs` ép `EmitUtilities.CanEmit=false`, `EmitIsIllegalForMember=true` |
+| `Can not find Game Framework module type …` | GameFramework tạo module/Procedure theo tên kiểu → IL2CPP cắt mất | `Assets/GameHub/link.xml` giữ nguyên GameFramework, UnityGameFramework.Runtime, Assembly-CSharp |
+| Màn logo đứng yên, `DllNotFoundException: steam_api` mỗi frame | Steamworks.NET/Facepunch | `unity_webgl_runtime_fixes.py`: `Init()`→`false`, `RunCallbacks/Shutdown` chỉ gọi khi `IsValid` |
+| `Unable to open archive file …/StreamingAssets/AssetBundle/…`, `SelectedLocale is null` | AssetRipper không export thư mục `StreamingAssets` của game (AssetBundle, bảng localization…) | `unity_extract.sh` chép nguyên `<game>/*_Data/StreamingAssets` vào `Assets/StreamingAssets` của project sau khi export |
 
 ### Yêu cầu cho các công cụ
 

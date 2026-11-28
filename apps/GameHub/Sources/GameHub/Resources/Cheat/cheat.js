@@ -63,29 +63,41 @@
     for (var i = 0; i < levels; i++) { t += Math.max(1, w >> i) * Math.max(1, h >> i); }
     return t;
   }
-  function track(tex, bytes) { if (tex) { tex.__gh = (tex.__gh || 0) + bytes; texBytes += bytes; } }
+  // Theo từng (level, mặt) của texture: upload lại cùng chỗ (khung hình video mỗi frame,
+  // texture động) thay số cũ chứ không cộng dồn — cộng dồn làm [mem] báo tex vài GB ảo.
+  function track(tex, bytes, slot) {
+    if (!tex) return;
+    var slots = tex.__ghSlots || (tex.__ghSlots = {});
+    var old = slots[slot] || 0;
+    slots[slot] = bytes;
+    tex.__gh = (tex.__gh || 0) - old + bytes;
+    texBytes += bytes - old;
+  }
   [window.WebGL2RenderingContext, window.WebGLRenderingContext].forEach(function(C) {
     if (!C) return;
     var P = C.prototype, bind = P.bindTexture, del = P.deleteTexture;
     P.bindTexture = function(target, tex) { bound[target] = tex; return bind.apply(this, arguments); };
-    P.deleteTexture = function(tex) { if (tex && tex.__gh) { texBytes -= tex.__gh; tex.__gh = 0; } return del.apply(this, arguments); };
+    P.deleteTexture = function(tex) { if (tex && tex.__gh) { texBytes -= tex.__gh; tex.__gh = 0; tex.__ghSlots = {}; } return del.apply(this, arguments); };
     if (P.texStorage2D) {
       var ts = P.texStorage2D;
       P.texStorage2D = function(target, levels, fmt, w, h) {
-        track(bound[target], mipChain(w, h, levels) * bpp(fmt) * (target === 0x8513 ? 6 : 1));
+        track(bound[target], mipChain(w, h, levels) * bpp(fmt) * (target === 0x8513 ? 6 : 1), 'all');
         return ts.apply(this, arguments);
       };
     }
     var ti = P.texImage2D;
-    P.texImage2D = function(target, level, fmt, w) {
-      var h = arguments.length >= 9 ? arguments[4] : (arguments[5] && arguments[5].height) || 0;
-      if (arguments.length < 9) w = (arguments[5] && arguments[5].width) || 0;
-      if (w && h) track(bound[target], w * h * bpp(fmt));
+    P.texImage2D = function(target, level, fmt) {
+      // Không gán vào tham số: hàm non-strict thì arguments[i] đổi theo → dạng 6 tham số
+      // (…, format, type, source) bị ghi đè format → INVALID_ENUM (video nền NTR Kazoku đen).
+      var src = arguments[5];
+      var w = arguments.length >= 9 ? arguments[3] : (src && (src.videoWidth || src.width)) || 0;
+      var h = arguments.length >= 9 ? arguments[4] : (src && (src.videoHeight || src.height)) || 0;
+      if (w && h) track(bound[target], w * h * bpp(fmt), target + ':' + level);
       return ti.apply(this, arguments);
     };
     var ci = P.compressedTexImage2D;
     P.compressedTexImage2D = function(target, level, fmt, w, h) {
-      track(bound[target], w * h * bpp(fmt));
+      track(bound[target], w * h * bpp(fmt), target + ':' + level);
       return ci.apply(this, arguments);
     };
   });
