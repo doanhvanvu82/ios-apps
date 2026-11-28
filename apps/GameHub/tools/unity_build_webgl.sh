@@ -282,6 +282,13 @@ public static class GameHubBuild
             PlayerSettings.WebGL.initialMemorySize = initialMemory;
             Debug.Log($"[GameHub] initialMemorySize = {initialMemory}MB");
         }
+        // GAMEHUB_WASM_SYMBOLS=1: nhúng tên hàm vào wasm → stack lỗi (gamehub-harness) có tên hàm C#
+        // thay vì wasm-function[N]. Chỉ để gỡ lỗi: wasm to hơn.
+        if (Environment.GetEnvironmentVariable("GAMEHUB_WASM_SYMBOLS") == "1")
+        {
+            PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.Embedded;
+            Debug.Log("[GameHub] debugSymbolMode = Embedded");
+        }
 
         var report = BuildPipeline.BuildPlayer(options);
         var summary = report.summary;
@@ -376,6 +383,38 @@ python3 "$SCRIPT_DIR/unity_i2_localize_targets.py" "$PROJECT" || true
 python3 "$SCRIPT_DIR/unity_case_collisions.py" "$PROJECT" || true
 python3 "$SCRIPT_DIR/unity_webgl_runtime_fixes.py" "$PROJECT" || true
 
+# StreamingAssets trên WebGL là URL, nhưng game PC đọc nó bằng API file (File/Directory,
+# AssetBundle.LoadFromFile, Addressables bản PC + WaitForCompletion). → sau khi build, mọi tệp
+# StreamingAssets được gắn lazy vào /gamehub-sa (unity_lazyfs.js, đọc theo Range khi cần);
+# unity_webgl_runtime_fixes.py đổi đường dẫn trong mã đọc bằng API file.
+# Bundle bản PC (StandaloneWindows64…): WebGL từ chối bundle khác target → đổi target thành WebGL.
+# Addressables bản PC: đọc bundle như file (GameHubLazyBundles.cs), vá DLL ResourceManager cho
+# WaitForCompletion chạy trên WebGL và bỏ CRC.
+LAZY_SA=0
+if [ -n "$(find "$PROJECT/Assets/StreamingAssets" -type f ! -name "*.meta" 2>/dev/null | head -1)" ]; then
+    LAZY_SA=1
+    BUNDLE_VENV="$SCRIPT_DIR/../workspace/.tools-venv"
+    [ -x "$BUNDLE_VENV/bin/python" ] || python3 -m venv "$BUNDLE_VENV"
+    "$BUNDLE_VENV/bin/python" -c "import UnityPy" 2>/dev/null || "$BUNDLE_VENV/bin/python" -m pip install -q UnityPy
+    "$BUNDLE_VENV/bin/python" "$SCRIPT_DIR/unity_retarget_bundles.py" "$PROJECT/Assets/StreamingAssets" || true
+    RM_DLL="$(find "$PROJECT/Assets" -name "Unity.ResourceManager.dll" | head -1)"
+    if [ -n "$RM_DLL" ] && [ -n "$(find "$PROJECT/Assets/StreamingAssets/aa" -maxdepth 1 -type d -name "Standalone*" 2>/dev/null)" ]; then
+        MONO_BIN="$UNITY_HOME/Editor/Data/MonoBleedingEdge/bin"
+        CECIL="$UNITY_HOME/Editor/Data/MonoBleedingEdge/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll"
+        SYNC_EXE="/tmp/addressables_sync_webgl.exe"
+        if [ ! -f "$SYNC_EXE" ] || [ "$SCRIPT_DIR/addressables_sync_webgl.cs" -nt "$SYNC_EXE" ]; then
+            "$MONO_BIN/mcs" -target:exe -out:"$SYNC_EXE" -r:"$CECIL" "$SCRIPT_DIR/addressables_sync_webgl.cs" 2>&1 | grep -v "warning CS" || true
+        fi
+        MONO_PATH="$(dirname "$CECIL")" "$MONO_BIN/mono" "$SYNC_EXE" --lib "$UNITY_HOME/Editor/Data/Managed/UnityEngine" "$RM_DLL" || true
+        mkdir -p "$PROJECT/Assets/Scripts/GameHub"
+        cp "$SCRIPT_DIR/GameHubLazyBundles.cs" "$PROJECT/Assets/Scripts/GameHub/"
+    fi
+fi
+
+# Game dựng lại có thể mất EventSystem → UI không nhận chạm (xem GameHubUI.cs).
+mkdir -p "$PROJECT/Assets/Scripts/GameHub"
+cp "$SCRIPT_DIR/GameHubUI.cs" "$PROJECT/Assets/Scripts/GameHub/"
+
 # Bản Unity Trung Quốc ghi "2020.3.45f1c1" → Package Manager của Unity 6 báo
 # "not a valid Unity version" và không nạp được gói nào. Bỏ đuôi cN.
 sed -i -E 's/^(m_EditorVersion(WithRevision)?: [0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+)c[0-9]+/\1/' \
@@ -409,7 +448,7 @@ if [ ${#TMP_DLLS[@]} -gt 0 ]; then
     if [ ! -f "$TMP_EXE" ] || [ "$SCRIPT_DIR/patch_tmp_fields.cs" -nt "$TMP_EXE" ]; then
         "$MONO_BIN/mcs" -target:exe -out:"$TMP_EXE" -r:"$CECIL" "$SCRIPT_DIR/patch_tmp_fields.cs" 2>&1 | grep -v "warning CS" || true
     fi
-    "$MONO_BIN/mono" "$TMP_EXE" --urp-source "$URP_CORE_CS" "${TMP_DLLS[@]}" || true
+    "$MONO_BIN/mono" "$TMP_EXE" --urp-source "$URP_CORE_CS" --lib "$UNITY_HOME/Editor/Data/Managed/UnityEngine" --lib "$PROJECT/PatchBackup" "${TMP_DLLS[@]}" || true
 fi
 
 # UniTask 2.5.x dựng cho Unity 2023+ có lớp AsyncInstantiateOperationExtensions; IL2CPP của
@@ -424,6 +463,35 @@ while IFS= read -r dll; do
     fi
     "$MONO_BIN/mono" "$STRIP_EXE" "$dll" Cysharp.Threading.Tasks.AsyncInstantiateOperationExtensions || true
 done < <(find "$PROJECT/Assets" -name "UniTask.dll" 2>/dev/null)
+
+# Live2D: DLL bản PC (Live2D.Cubism.dll) DllImport "Live2DCubismCore" → trên WebGL Core là archive
+# tĩnh (unity_webgl_runtime_fixes.py chép Live2DCubismCore.bc) nên phải là "__Internal".
+while IFS= read -r dll; do
+    grep -qa "Live2DCubismCore" "$dll" || continue
+    MONO_BIN="$UNITY_HOME/Editor/Data/MonoBleedingEdge/bin"
+    CECIL="$UNITY_HOME/Editor/Data/MonoBleedingEdge/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll"
+    MODREF_EXE="/tmp/rename_modref.exe"
+    if [ ! -f "$MODREF_EXE" ] || [ "$SCRIPT_DIR/rename_modref.cs" -nt "$MODREF_EXE" ]; then
+        "$MONO_BIN/mcs" -target:exe -out:"$MODREF_EXE" -r:"$CECIL" "$SCRIPT_DIR/rename_modref.cs" 2>&1 | grep -v "warning CS" || true
+    fi
+    MONO_PATH="$(dirname "$CECIL")" "$MONO_BIN/mono" "$MODREF_EXE" "$dll" Live2DCubismCore __Internal || true
+done < <(find "$PROJECT/Assets" -name "*.dll" -not -path "*/Editor/*" 2>/dev/null)
+
+# Odin Serializer bản JIT (Sirenix.Serialization.dll) sinh mã bằng DynamicMethod → IL2CPP ném
+# PlatformNotSupportedException khi (de)serialize (Parasite Evil kẹt lúc tạo game mới) → ép dùng
+# reflection như bản AOT của Odin.
+while IFS= read -r dll; do
+    grep -qa "DefineDynamicAssembly" "$dll" || continue
+    MONO_BIN="$UNITY_HOME/Editor/Data/MonoBleedingEdge/bin"
+    CECIL="$UNITY_HOME/Editor/Data/MonoBleedingEdge/lib/mono/gac/Mono.Cecil/0.11.1.0__0738eb9f132ed756/Mono.Cecil.dll"
+    BOOL_EXE="/tmp/patch_return_bool.exe"
+    if [ ! -f "$BOOL_EXE" ] || [ "$SCRIPT_DIR/patch_return_bool.cs" -nt "$BOOL_EXE" ]; then
+        "$MONO_BIN/mcs" -target:exe -out:"$BOOL_EXE" -r:"$CECIL" "$SCRIPT_DIR/patch_return_bool.cs" 2>&1 | grep -v "warning CS" || true
+    fi
+    MONO_PATH="$(dirname "$CECIL")" "$MONO_BIN/mono" "$BOOL_EXE" "$dll" \
+        "Sirenix.Serialization.Utilities.EmitUtilities::get_CanEmit=false" \
+        "Sirenix.Serialization.Utilities.EmitUtilities::EmitIsIllegalForMember=true" || true
+done < <(find "$PROJECT/Assets" -name "Sirenix.Serialization.dll" 2>/dev/null)
 
 # DLL dựng sẵn (vd A* Pathfinding) gọi API Unity.Collections với chữ ký cũ (GetUnsafePtr trả void*,
 # Contains trên NativeList, UnsafeList.CopyFrom…) → IL2CPP "Unresolved method reference". Sửa trong DLL.
@@ -533,6 +601,17 @@ for attempt in 1 2 3 4 5 6; do
 done
 
 echo
+if [ -f "$OUT/index.html" ] && [ "$LAZY_SA" = 1 ] && [ -d "$OUT/StreamingAssets" ]; then
+    cp "$SCRIPT_DIR/unity_lazyfs.js" "$OUT/gamehub_lazyfs.js"
+    (cd "$OUT/StreamingAssets" && python3 -c '
+import json, os
+files = [[os.path.relpath(os.path.join(d, f)), os.path.getsize(os.path.join(d, f))]
+         for d, _, fs in os.walk(".") for f in fs if f != "gh_lazy.json"]
+print(json.dumps(sorted(files)))' > gh_lazy.json)
+    sed -i -e 's|</head>|  <script src="gamehub_lazyfs.js"></script>\n  </head>|' \
+        -e 's|createUnityInstance(canvas, config,|createUnityInstance(canvas, gamehubUnityLazyFS(config),|' "$OUT/index.html"
+    echo "   StreamingAssets gắn lazy vào /gamehub-sa (gamehub_lazyfs.js)"
+fi
 if [ -f "$OUT/index.html" ]; then
     rm -rf "$OUT_FINAL"
     mv "$OUT" "$OUT_FINAL"

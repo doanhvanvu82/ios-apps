@@ -41,6 +41,10 @@ SRP_DLLS = [
     "Unity.RenderPipelines.GPUDriven.Runtime.dll",
     "Unity.RenderPipeline.Universal.ShaderLibrary.dll",
     "Unity.InternalAPIEngineBridge.001.dll",
+    # Game build bằng Unity 6 kèm DLL của SRP Core 17 bản khác → trùng kiểu với package
+    # (CS0433 'RayTracingContext' exists in both … LightTransport.Runtime and UnifiedRayTracing.Runtime).
+    "Unity.Rendering.LightTransport.Runtime.dll",
+    "Unity.UnifiedRayTracing.Runtime.dll",
     # SRP Core đi kèm các package này → xoá để tránh CS1704 trùng tên
     "Unity.Mathematics.dll",
     "Unity.Burst.dll",

@@ -101,7 +101,20 @@ for _ in $(seq 1 300); do
 done
 echo
 
+# AssetRipper giải nén game vào $ASSETRIPPER_HOME/temp/<id> và chỉ xoá khi nạp game khác qua GUI;
+# server headless chạy batch để lại vài GB mỗi game (đã từng đầy 47 GB) → bỏ game khỏi bộ nhớ rồi xoá.
+curl -s --max-time 60 -X POST -o /dev/null "http://127.0.0.1:$ASSETRIPPER_PORT/Reset" || true
+rm -rf "$ASSETRIPPER_HOME"/temp/* 2>/dev/null || true
+
 if [ -d "$OUT_DIR/ExportedProject" ]; then
+    # AssetRipper không export StreamingAssets của game. Game PC đọc AssetBundle/cấu hình/
+    # bảng localization trong đó → thiếu thì lỗi ngay khi chạy ("Unable to open archive file").
+    src_sa="$(find "$GAME_DIR" -maxdepth 3 -type d -name StreamingAssets 2>/dev/null | head -1)"
+    if [ -n "$src_sa" ] && [ -n "$(find "$src_sa" -type f 2>/dev/null | head -1)" ]; then
+        mkdir -p "$OUT_DIR/ExportedProject/Assets/StreamingAssets"
+        cp -a "$src_sa/." "$OUT_DIR/ExportedProject/Assets/StreamingAssets/"
+        echo "→ StreamingAssets: chép $(du -sh "$src_sa" | cut -f1) từ game"
+    fi
     SIZE="$(du -sh "$OUT_DIR/ExportedProject" 2>/dev/null | cut -f1)"
     CSHARP="$(find "$OUT_DIR/ExportedProject" -name '*.cs' 2>/dev/null | wc -l)"
     echo "✅ Export xong: $OUT_DIR/ExportedProject ($SIZE, $CSHARP file .cs)"

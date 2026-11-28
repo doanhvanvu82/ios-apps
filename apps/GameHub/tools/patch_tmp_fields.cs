@@ -19,7 +19,8 @@
 // Kiểu 2D của URP cũ (UnityEngine.Experimental.Rendering.Universal.*) → đổi
 // namespace sang UnityEngine.Rendering.Universal, assembly …Universal.2D.Runtime.
 //
-// Cách dùng: mono patch_tmp_fields.exe [--urp-source <file>] <dll>...
+// Cách dùng: mono patch_tmp_fields.exe [--urp-source <file>] [--lib <Editor/Data/Managed/UnityEngine>] <dll>...
+// (--lib: DLL engine để Cecil resolve khi ghi — vd ShapesRuntime.dll tham chiếu UnityEngine.CoreModule.)
 // (backup ở <project>/PatchBackup/)
 using System;
 using System.Collections.Generic;
@@ -39,6 +40,7 @@ public static class PatchTmpFields
     const string UrpNamespace = "UnityEngine.Rendering.Universal.";
     // "CameraData.cameraTargetDescriptor" → true nếu property trả về ref.
     static readonly Dictionary<string, bool> UrpProperties = new Dictionary<string, bool>();
+    static readonly List<string> LibDirs = new List<string>();
 
     public static int Main(string[] args)
     {
@@ -46,6 +48,7 @@ public static class PatchTmpFields
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--urp-source" && i + 1 < args.Length) LoadUrpProperties(args[++i]);
+            else if (args[i] == "--lib" && i + 1 < args.Length) LibDirs.Add(args[++i]);
             else dlls.Add(args[i]);
         }
         foreach (var dll in dlls)
@@ -154,6 +157,7 @@ public static class PatchTmpFields
 
         var resolver = new DefaultAssemblyResolver();
         resolver.AddSearchDirectory(Path.GetDirectoryName(dllPath));
+        foreach (var dir in LibDirs) resolver.AddSearchDirectory(dir);
         int count = 0;
         using (var module = ModuleDefinition.ReadModule(dllPath, new ReaderParameters { AssemblyResolver = resolver, ReadWrite = false, InMemory = true }))
         {
