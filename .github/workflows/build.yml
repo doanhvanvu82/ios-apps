@@ -164,6 +164,9 @@ jobs:
           DARWIN_SDK_URL: ${{ vars.DARWIN_SDK_URL }}
         run: |
           set -euo pipefail
+          # Clear SwiftPM cache to force rebuild with latest code
+          rm -rf apps/VideoDownloader/.build
+          rm -rf apps/VideoDownloader/tools/videodownloader-harness/.build
           chmod +x toolkit/build_all.sh
           ./toolkit/build_all.sh apps
 
