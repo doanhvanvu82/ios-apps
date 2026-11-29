@@ -4,7 +4,6 @@ import Foundation
 import AVFoundation
 import Combine
 import UIKit
-import FoundationNetworking
 
 /// Quản lý background URLSession download
 final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
