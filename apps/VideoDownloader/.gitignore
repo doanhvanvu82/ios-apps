@@ -1,0 +1,22 @@
+# --- Build output ---
+.build/
+/xtool/
+*.ipa
+
+# --- SwiftPM ---
+Package.resolved
+.swiftpm/
+
+# --- Python virtualenv (videodownloader-harness) ---
+tools/videodownloader-harness/.venv/
+tools/videodownloader-harness/__pycache__/
+tools/videodownloader-harness/*.pyc
+
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo

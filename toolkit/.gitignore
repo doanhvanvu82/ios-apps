@@ -1,0 +1,23 @@
+# --- Toolkit: không commit file lớn / sinh tự động ---
+xtool.AppImage
+xtool-src/
+
+# --- Python ---
+__pycache__/
+*.pyc
+*.venv/
+.venv/
+venv/
+
+# --- Server state ---
+*.pid
+*.log
+
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
