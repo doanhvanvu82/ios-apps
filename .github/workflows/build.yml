@@ -78,8 +78,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # macOS runner (macos-latest) có Xcode + Swift toolchain tích hợp sẵn
-          # xcodebuild / swiftc dùng Xcode SDK; xtool AppImage sẽ dùng SDK đó
+          # macOS runner (macos-latest) có Xcode + Swift release (clang 21) - KHÔNG đủ cho Xcode 27.1 SDK (cần clang ≥ 22)
+          # Cài Swift development snapshot (clang 23) giống máy dev
+          SWIFT_SNAPSHOT="swift-6.5-DEVELOPMENT-SNAPSHOT-2025-01-15-a"
+          echo "→ Cài Swift development snapshot: $SWIFT_SNAPSHOT"
+          curl -fL "https://download.swift.org/swift-6.5-branch/${SWIFT_SNAPSHOT}/${SWIFT_SNAPSHOT}-osx.pkg" -o /tmp/swift.pkg
+          sudo installer -pkg /tmp/swift.pkg -target /
+          export PATH="/Library/Developer/Toolchains/${SWIFT_SNAPSHOT}.xctoolchain/usr/bin:$PATH"
           echo "→ Swift: $(swiftc --version | head -1)"
           
           xcode-select -p
