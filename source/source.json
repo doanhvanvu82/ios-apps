@@ -4,34 +4,6 @@
   "sourceURL": "https://raw.githubusercontent.com/doanhvanvu82/ios-apps/main/source/source.json",
   "apps": [
     {
-      "name": "AdsBlocker",
-      "bundleIdentifier": "vn.vudv.adsblocker",
-      "developerName": "vudv",
-      "subtitle": "Bản build từ máy tính",
-      "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
-      "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker.png",
-      "tintColor": "#738CFF",
-      "version": "1.73",
-      "versionDate": "2026-11-30",
-      "versionDescription": "Build 73",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.73-73.ipa",
-      "size": 2033648,
-      "versions": [
-        {
-          "version": "1.73",
-          "buildVersion": "73",
-          "date": "2026-11-30T08:40:27+00:00",
-          "localizedDescription": "Build 73",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.73-73.ipa",
-          "size": 2033648
-        }
-      ],
-      "appPermissions": {
-        "entitlements": [],
-        "privacy": {}
-      }
-    },
-    {
       "name": "Game Hub",
       "bundleIdentifier": "vn.vudv.gamehub",
       "developerName": "vudv",
@@ -43,15 +15,43 @@
       "versionDate": "2026-11-30",
       "versionDescription": "Build 133",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.33-133.ipa",
-      "size": 74878500,
+      "size": 74878525,
       "versions": [
         {
           "version": "2.33",
           "buildVersion": "133",
-          "date": "2026-11-30T08:40:27+00:00",
+          "date": "2026-11-30T08:49:33+00:00",
           "localizedDescription": "Build 133",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.33-133.ipa",
-          "size": 74878500
+          "size": 74878525
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    },
+    {
+      "name": "AdsBlocker",
+      "bundleIdentifier": "vn.vudv.adsblocker",
+      "developerName": "vudv",
+      "subtitle": "Bản build từ máy tính",
+      "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
+      "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker.png",
+      "tintColor": "#738CFF",
+      "version": "1.73",
+      "versionDate": "2026-11-30",
+      "versionDescription": "Build 73",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.73-73.ipa",
+      "size": 2033682,
+      "versions": [
+        {
+          "version": "1.73",
+          "buildVersion": "73",
+          "date": "2026-11-30T08:49:33+00:00",
+          "localizedDescription": "Build 73",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.73-73.ipa",
+          "size": 2033682
         }
       ],
       "appPermissions": {
@@ -71,15 +71,15 @@
       "versionDate": "2026-11-30",
       "versionDescription": "Build 79",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.79-79.ipa",
-      "size": 378524,
+      "size": 378525,
       "versions": [
         {
           "version": "1.79",
           "buildVersion": "79",
-          "date": "2026-11-30T08:40:27+00:00",
+          "date": "2026-11-30T08:49:33+00:00",
           "localizedDescription": "Build 79",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.79-79.ipa",
-          "size": 378524
+          "size": 378525
         }
       ],
       "appPermissions": {
@@ -99,15 +99,15 @@
       "versionDate": "2026-11-30",
       "versionDescription": "Build 112",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.12-112.ipa",
-      "size": 1270320,
+      "size": 1270326,
       "versions": [
         {
           "version": "2.12",
           "buildVersion": "112",
-          "date": "2026-11-30T08:40:27+00:00",
+          "date": "2026-11-30T08:49:33+00:00",
           "localizedDescription": "Build 112",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.12-112.ipa",
-          "size": 1270320
+          "size": 1270326
         }
       ],
       "appPermissions": {
@@ -127,15 +127,15 @@
       "versionDate": "2026-11-30",
       "versionDescription": "Build 72",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.72-72.ipa",
-      "size": 433783,
+      "size": 433787,
       "versions": [
         {
           "version": "1.72",
           "buildVersion": "72",
-          "date": "2026-11-30T08:40:27+00:00",
+          "date": "2026-11-30T08:49:33+00:00",
           "localizedDescription": "Build 72",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.72-72.ipa",
-          "size": 433783
+          "size": 433787
         }
       ],
       "appPermissions": {
