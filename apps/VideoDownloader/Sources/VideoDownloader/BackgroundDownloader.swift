@@ -36,11 +36,12 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         // Use preferred URL (HLS for adaptive quality, fallback to MP4)
         let downloadURL = item.hlsURL ?? item.videoURL ?? item.originalURL
         let isHLS = downloadURL.pathExtension.lowercased() == "m3u8" || downloadURL.absoluteString.contains("mime_type=video_hls")
-        
-        // Create request with proper headers for video hosting sites
+
+        // Referer phải là trang nguồn thật. Hard-code TikTok khiến CamStreams
+        // trả GIF 37 byte thay vì video token-protected.
         var request = URLRequest(url: downloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 300)
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
+        request.setValue(item.originalURL.absoluteString, forHTTPHeaderField: "Referer")
         request.setValue(isHLS ? "application/vnd.apple.mpegurl,video/*" : "video/mp4,video/*,*/*;q=0.9", forHTTPHeaderField: "Accept")
         
         // Add cookies from item
@@ -100,8 +101,6 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         let key = downloadTask.taskDescription ?? downloadTask.originalRequest?.url?.absoluteString ?? ""
         guard let item = activeDownloads[key] else { return }
 
-        // Trang web (HTML) cũng "tải xong" nhưng không phải video: TikTok short link,
-        // trang chặn, trang đăng nhập… Kiểm tra MIME + dung lượng trước khi nhận.
         let response = downloadTask.response as? HTTPURLResponse
         let mime = (response?.mimeType ?? "").lowercased()
         let expected = downloadTask.countOfBytesExpectedToReceive
@@ -127,15 +126,11 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
             return
         }
 
-        // Move file to permanent location
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let downloadsDir = documentsURL.appendingPathComponent("VideoDownloader/Downloads", isDirectory: true)
 
         try? fileManager.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
 
-        // Generate proper filename with a video extension. URL tải về thường là
-        // ".../ogBIREBXC8V..." (không có đuôi) nên iOS không nhận ra là video:
-        // không mở được trong trình phát, không share sang app khác.
         let url = downloadTask.originalRequest?.url
         var baseName = url?.lastPathComponent ?? UUID().uuidString
         if baseName.isEmpty { baseName = UUID().uuidString }
@@ -143,7 +138,6 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         let knownVideoExts: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi"]
         let existingExt = (baseName as NSString).pathExtension.lowercased()
         if !knownVideoExts.contains(existingExt) {
-            // Chọn đuôi theo MIME thật của response
             let ext: String
             if mime.contains("quicktime") {
                 ext = "mov"
@@ -152,7 +146,6 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
             } else {
                 ext = "mp4"
             }
-            // Bỏ đuôi rác (nếu có) rồi thêm đuôi đúng
             if !existingExt.isEmpty, existingExt.count <= 5, mime.contains("octet-stream") == false, existingExt != "html" {
                 baseName = (baseName as NSString).deletingPathExtension
             }
@@ -161,7 +154,6 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         }
         let destinationURL = downloadsDir.appendingPathComponent(baseName)
 
-        // Remove existing file if any
         try? fileManager.removeItem(at: destinationURL)
 
         do {
