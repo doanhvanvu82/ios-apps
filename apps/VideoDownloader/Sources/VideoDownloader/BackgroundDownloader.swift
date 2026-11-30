@@ -133,10 +133,33 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
 
         try? fileManager.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
 
-        // Generate proper filename from video URL (not suggestedFilename which may be .html)
+        // Generate proper filename with a video extension. URL tải về thường là
+        // ".../ogBIREBXC8V..." (không có đuôi) nên iOS không nhận ra là video:
+        // không mở được trong trình phát, không share sang app khác.
         let url = downloadTask.originalRequest?.url
-        let suggestedName = url?.lastPathComponent ?? UUID().uuidString
-        let destinationURL = downloadsDir.appendingPathComponent(suggestedName)
+        var baseName = url?.lastPathComponent ?? UUID().uuidString
+        if baseName.isEmpty { baseName = UUID().uuidString }
+
+        let knownVideoExts: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi"]
+        let existingExt = (baseName as NSString).pathExtension.lowercased()
+        if !knownVideoExts.contains(existingExt) {
+            // Chọn đuôi theo MIME thật của response
+            let ext: String
+            if mime.contains("quicktime") {
+                ext = "mov"
+            } else if mime.contains("webm") {
+                ext = "webm"
+            } else {
+                ext = "mp4"
+            }
+            // Bỏ đuôi rác (nếu có) rồi thêm đuôi đúng
+            if !existingExt.isEmpty, existingExt.count <= 5, mime.contains("octet-stream") == false, existingExt != "html" {
+                baseName = (baseName as NSString).deletingPathExtension
+            }
+            if baseName.isEmpty { baseName = UUID().uuidString }
+            baseName += ".\(ext)"
+        }
+        let destinationURL = downloadsDir.appendingPathComponent(baseName)
 
         // Remove existing file if any
         try? fileManager.removeItem(at: destinationURL)
