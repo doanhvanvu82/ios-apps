@@ -123,19 +123,19 @@
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader.png",
       "tintColor": "#738CFF",
-      "version": "1.74",
+      "version": "1.76",
       "versionDate": "2026-11-30",
-      "versionDescription": "Build 74",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.74-74.ipa",
-      "size": 440266,
+      "versionDescription": "Build 76",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.76-76.ipa",
+      "size": 440272,
       "versions": [
         {
-          "version": "1.74",
-          "buildVersion": "74",
-          "date": "2026-11-30T11:17:21+00:00",
-          "localizedDescription": "Build 74",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.74-74.ipa",
-          "size": 440266
+          "version": "1.76",
+          "buildVersion": "76",
+          "date": "2026-11-30T11:21:40+00:00",
+          "localizedDescription": "Build 76",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.76-76.ipa",
+          "size": 440272
         }
       ],
       "appPermissions": {
