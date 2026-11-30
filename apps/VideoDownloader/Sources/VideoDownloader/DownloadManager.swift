@@ -218,33 +218,12 @@ final class DownloadManager: ObservableObject {
                         item.setCapturedHeaders(capturedHeaders)
                     }
                     
-                    // For sites with token single-use, download in WebView session
-                    // Check if video URL has token-like pattern
-                    let videoURLString = result.videoURL.absoluteString
-                    let needsWebViewDownload = videoURLString.contains("v-acctoken") || 
-                        videoURLString.contains("token") || 
-                        videoURLString.contains("signature") ||
-                        videoURLString.contains("expires") ||
-                        videoURLString.contains("auth")
-                    
-                    if needsWebViewDownload {
-                        AppLog.info("DownloadManager: Using WebView session download for token-protected video")
-                        // Download in WebView session (uses fresh token/cookies from page session)
-                        if let localURL = await VideoExtractor.shared.downloadVideoInWebView(item: item) {
-                            AppLog.info("DownloadManager: WebView session download completed: \(localURL)")
-                            await MainActor.run {
-                                item.complete(fileURL: localURL)
-                            }
-                        } else {
-                            AppLog.error("DownloadManager: WebView session download failed, falling back to background download")
-                            await MainActor.run {
-                                // Fallback to background download with captured headers
-                                item.start()
-                            }
-                        }
-                    } else {
-                        // Normal background download
-                        AppLog.info("DownloadManager: Using normal background download")
+                    // Download trực tiếp bằng background URLSession, dùng cookies + headers
+                    // capture được từ webview (Referer/UA/Sec-Fetch do BackgroundDownloader lo).
+                    // KHÔNG load lại video URL trong webview: TikTok/ATS huỷ navigation nên
+                    // không tải được gì, chỉ tốn 120s chờ rồi mới fallback.
+                    AppLog.info("DownloadManager: Using normal background download")
+                    await MainActor.run {
                         item.start()
                     }
                 }

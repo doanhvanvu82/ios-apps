@@ -943,8 +943,8 @@ extension VideoExtractor: WKNavigationDelegate {
         AppLog.info("VideoExtractor: decidePolicyFor: \(urlString), isDownloadingVideo: \(isDownloadingVideo), isVideoNav: \(isVideoNav)")
         
         // Capture headers when navigating to video files
-        if let request = navigationAction.request as? NSMutableURLRequest,
-           let url = request.url,
+        let request = navigationAction.request
+        if let url = request.url,
            let ext = url.pathExtension.lowercased().isEmpty ? nil : url.pathExtension.lowercased(),
            ["mp4", "m3u8", "webm", "mpd", "mkv", "mov"].contains(ext) || url.absoluteString.contains("get_file") || url.absoluteString.contains("mime_type=video") {
             
@@ -977,12 +977,11 @@ extension VideoExtractor: WKNavigationDelegate {
             // If we're downloading video in WebView session, cancel navigation and use captured headers for background download
             if isDownloadingVideo {
                 AppLog.info("VideoExtractor: Canceling video navigation, using captured headers for background download")
-                // Resume the download continuation with captured headers
+                isDownloadingVideo = false
                 if let cont = pendingDownloadContinuation {
                     pendingDownloadContinuation = nil
-                    isDownloadingVideo = false
-                    // Store captured headers for background download
-                    AppLog.info("VideoExtractor: Video navigation canceled, captured headers will be used for background download")
+                    // Trả nil: caller (DownloadManager) chuyển sang background download dùng headers vừa capture
+                    cont.resume(returning: nil)
                 }
                 decisionHandler(.cancel)
                 return
@@ -992,6 +991,33 @@ extension VideoExtractor: WKNavigationDelegate {
         // Also cancel if navigating to video URL while downloading (in case isDownloadingVideo was reset)
         if isDownloadingVideo && isVideoNavigation(urlString) {
             AppLog.info("VideoExtractor: Canceling navigation to video URL (fallback check)")
+            // Resume continuation here too - capture headers if not yet captured
+            if !hasCapturedHeaders, let url = request.url {
+                var headers: [String: String] = [:]
+                if let allHTTPHeaderFields = request.allHTTPHeaderFields {
+                    headers = allHTTPHeaderFields
+                }
+                headers["Referer"] = webView.url?.absoluteString ?? ""
+                headers["Origin"] = "\(webView.url?.scheme ?? "https")://\(webView.url?.host ?? "")"
+                headers["Sec-Fetch-Dest"] = "video"
+                headers["Sec-Fetch-Mode"] = "no-cors"
+                headers["Sec-Fetch-Site"] = "same-origin"
+                headers["Sec-Fetch-User"] = "?1"
+                headers["Upgrade-Insecure-Requests"] = "1"
+                headers["Accept"] = "video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5"
+                headers["Accept-Language"] = "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7"
+                headers["Accept-Encoding"] = "identity;q=1, *;q=0"
+                headers["Range"] = "bytes=0-"
+                hasCapturedHeaders = true
+                lastCapturedHeaders = headers
+                AppLog.info("VideoExtractor: Captured request headers (fallback): \(headers)")
+            }
+            if let cont = pendingDownloadContinuation {
+                pendingDownloadContinuation = nil
+                isDownloadingVideo = false
+                AppLog.info("VideoExtractor: Resumed continuation from fallback")
+                cont.resume(returning: nil)
+            }
             decisionHandler(.cancel)
             return
         }
