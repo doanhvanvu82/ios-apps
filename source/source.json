@@ -127,15 +127,15 @@
       "versionDate": "2026-11-30",
       "versionDescription": "Build 80",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.80-80.ipa",
-      "size": 446867,
+      "size": 488390,
       "versions": [
         {
           "version": "1.80",
           "buildVersion": "80",
-          "date": "2026-11-30T13:10:57+00:00",
+          "date": "2026-11-30T13:30:42+00:00",
           "localizedDescription": "Build 80",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.80-80.ipa",
-          "size": 446867
+          "size": 488390
         }
       ],
       "appPermissions": {
