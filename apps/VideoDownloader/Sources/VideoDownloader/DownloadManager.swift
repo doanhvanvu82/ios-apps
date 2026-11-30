@@ -170,10 +170,9 @@ final class DownloadManager: ObservableObject {
 
     /// Thêm download với trích xuất video tự động
     func addDownloadWithExtraction(url: URL) async {
-        AppLog.info("DownloadManager: addDownloadWithExtraction for \(url.absoluteString)")
-        // Check if already downloading this URL
+        // Avoid duplicate if same original URL already exists and not failed
         if downloads.contains(where: { $0.originalURL == url && $0.status != .completed && $0.status != .failed("") }) {
-            AppLog.info("DownloadManager: Already downloading, skipping")
+            AppLog.info("DownloadManager: Duplicate URL skipped: \(url.absoluteString)")
             return
         }
 
@@ -245,19 +244,11 @@ final class DownloadManager: ObservableObject {
 
     /// Thêm download trực tiếp (URL video đã biết)
     func addDownload(url: URL) {
-        if downloads.contains(where: { $0.originalURL == url && $0.status != .completed && $0.status != .failed("") }) {
-            return
+        // Không gán videoURL = url: url có thể là TRANG web (TikTok short link, trang player…)
+        // → phải extract để lấy URL file video thật.
+        Task {
+            await addDownloadWithExtraction(url: url)
         }
-
-        let item = DownloadItem(url: url)
-        item.videoURL = url
-        item.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        downloads.insert(item, at: 0)
-        persistDownloads()
-        item.start()
     }
 
     func removeDownload(id: UUID) {
