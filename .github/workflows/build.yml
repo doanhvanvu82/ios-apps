@@ -213,9 +213,6 @@ jobs:
           name: ${{ inputs.reuse_last_build && 'ipa-latest' || format('ipa-{0}', github.run_number) }}
           path: dist
           merge-multiple: true
-          # Khi reuse, tải artifact mới nhất từ workflow thành công gần nhất
-          ${{ inputs.reuse_last_build && 'repository: ${{ github.repository }}' || '' }}
-          ${{ inputs.reuse_last_build && 'github-token: ${{ secrets.GITHUB_TOKEN }}' || '' }}
 
       - name: Publish source + release
         shell: bash
