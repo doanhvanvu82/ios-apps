@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import Combine
 import UIKit
+import AVKit
 #endif
 
 /// Trạng thái download
@@ -128,10 +129,38 @@ final class DownloadItem: Identifiable, ObservableObject {
 
     func openFile() {
         #if os(iOS) || os(macOS)
-        guard let fileURL = localFileURL else { return }
-        let controller = UIDocumentInteractionController(url: fileURL)
-        controller.presentPreview(animated: true)
+        guard let fileURL = localFileURL else {
+            AppLog.error("DownloadItem: openFile() - localFileURL is nil")
+            return
+        }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            AppLog.error("DownloadItem: openFile() - file not found: \(fileURL.path)")
+            return
+        }
+        AppLog.info("DownloadItem: openFile() - \(fileURL.path)")
+        let player = AVPlayer(url: fileURL)
+        let playerVC = AVPlayerViewController()
+        playerVC.player = player
+        playerVC.allowsPictureInPicturePlayback = true
+        if let topVC = Self.topViewController() {
+            topVC.present(playerVC, animated: true) {
+                player.play()
+            }
+        }
         #endif
+    }
+
+    /// View controller trên cùng — context menu/sheet có thể đang chiếm rootVC,
+    /// present thẳng từ rootVC lúc đó sẽ không hiện gì.
+    private static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .first { $0.activationState == .foregroundActive } as? UIWindowScene
+        var top = (scene ?? UIApplication.shared.connectedScenes.first as? UIWindowScene)?
+            .windows.first { $0.isKeyWindow }?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
     }
     
     func shareFile() {
