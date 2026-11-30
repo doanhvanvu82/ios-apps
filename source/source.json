@@ -127,15 +127,15 @@
       "versionDate": "2026-11-30",
       "versionDescription": "Build 72",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.72-72.ipa",
-      "size": 433787,
+      "size": 433782,
       "versions": [
         {
           "version": "1.72",
           "buildVersion": "72",
-          "date": "2026-11-30T08:49:33+00:00",
+          "date": "2026-11-30T09:35:24+00:00",
           "localizedDescription": "Build 72",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.72-72.ipa",
-          "size": 433787
+          "size": 433782
         }
       ],
       "appPermissions": {
