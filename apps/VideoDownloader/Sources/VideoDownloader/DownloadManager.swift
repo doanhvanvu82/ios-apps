@@ -368,11 +368,37 @@ final class DownloadManager: ObservableObject {
                     Task {
                         await addDownloadWithExtraction(url: item.originalURL)
                     }
+                } else if !isVideoFileURL(item.videoURL!) {
+                    // videoURL là trang web (short link TikTok...) chứ không phải file video thật
+                    // → extract lại để lấy URL video
+                    AppLog.info("DownloadManager: Resume \(urlString) — videoURL là trang web, extract lại")
+                    item.status = .pending
+                    Task {
+                        await addDownloadWithExtraction(url: item.originalURL)
+                    }
                 } else {
                     item.start()
                 }
             }
+            // Completed items: validate file still exists
+            else if item.status == .completed {
+                if let fileURL = item.localFileURL,
+                   !FileManager.default.fileExists(atPath: fileURL.path) {
+                    AppLog.warning("DownloadManager: Completed file missing, re-extract: \(urlString)")
+                    item.status = .pending
+                    Task {
+                        await addDownloadWithExtraction(url: item.originalURL)
+                    }
+                }
+            }
         }
+    }
+
+    private func isVideoFileURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ["mp4", "mov", "m4v", "webm", "mkv", "avi", "m3u8"].contains(ext) { return true }
+        let query = url.query?.lowercased() ?? ""
+        return query.contains("mime_type=video_mp4") || query.contains("mime_type=video_hls") || query.contains("video/mp4") || query.contains("video/hls")
     }
 
     private func statusToString(_ status: DownloadStatus) -> String {
