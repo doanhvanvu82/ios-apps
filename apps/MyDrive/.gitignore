@@ -1,14 +1,30 @@
-.DS_Store
-/.build
-/Packages
-xcuserdata/
-DerivedData/
-.swiftpm/configuration/registries.json
-.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
-.netrc
-
-/xtool
+# --- Build output ---
+.build/
+/xtool/
 *.ipa
 
-# OAuth client ID riêng của người dùng (xem oauth_client.example.txt)
+# --- SwiftPM ---
+Packages/
+.swiftpm/
+Package.resolved
+
+# --- Xcode ---
+xcuserdata/
+DerivedData/
+.netrc
+
+# --- OAuth client ID riêng của người dùng (xem oauth_client.example.txt) ---
 /oauth_client.txt
+
+# --- Python (tools/gen_icon.py) ---
+tools/__pycache__/
+tools/*.pyc
+
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo

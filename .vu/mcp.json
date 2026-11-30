@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "iphone-control": {
+      "command": "/home/vudv/Documents/Code/iphone-control/target/release/iphone-control",
+      "args": [
+        "--socket",
+        "/run/user/1000/iphone-control/ctl.sock",
+        "mcp",
+        "--local"
+      ],
+      "env": {
+        "ICTL_DATA_DIR": "/home/vudv/.local/share/iphone-control",
+        "ICTL_SOCKET": "/run/user/1000/iphone-control/ctl.sock"
+      }
+    }
+  }
+}

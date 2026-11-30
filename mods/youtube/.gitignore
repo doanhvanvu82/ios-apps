@@ -1,3 +1,15 @@
-# Đầu ra và trung gian của pipeline mod
+# --- Build output (mod pipeline) ---
 /work/
 /out/
+
+# --- Cấu hình máy (chứa IPA gốc / URL / token) ---
+/source.env
+
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo

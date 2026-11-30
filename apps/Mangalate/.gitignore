@@ -1,3 +1,32 @@
-/.build
-/xtool
+# --- Build output ---
+.build/
+/xtool/
 *.ipa
+
+# --- SwiftPM ---
+Package.resolved
+.swiftpm/
+
+# --- Python (tools/e2e/, tools/native-harness/) ---
+tools/e2e/.venv/
+tools/e2e/__pycache__/
+tools/e2e/*.pyc
+tools/native-harness/.venv/
+tools/native-harness/__pycache__/
+tools/native-harness/*.pyc
+*.venv/
+.venv/
+venv/
+
+# --- Test output ---
+.state/mangalate-e2e/
+.state/mangalate-venv/
+
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo

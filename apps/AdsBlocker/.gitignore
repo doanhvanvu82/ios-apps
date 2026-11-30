@@ -1,9 +1,26 @@
-.DS_Store
-/.build
-/.swiftpm
-/xtool
+# --- Build output ---
+.build/
+/xtool/
 *.ipa
+
+# --- SwiftPM ---
+.swiftpm/
+Package.resolved
+
+# --- Node.js (tools/build-filters.mjs) ---
 node_modules/
-# Sinh lúc build từ bộ lọc tải về (tools/build-filters.mjs).
-/.filters-cache
-/WebExtension/filters
+package-lock.json
+npm-debug.log*
+
+# --- Bộ lọc quảng cáo sinh lúc build (tools/build-filters.mjs) ---
+.filters-cache/
+WebExtension/filters/
+
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo

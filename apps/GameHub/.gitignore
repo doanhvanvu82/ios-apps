@@ -1,11 +1,26 @@
-.DS_Store
-/.build
-/Packages
+# --- Build output ---
+.build/
+/xtool/
+*.ipa
+
+# --- SwiftPM ---
+Packages/
+.swiftpm/
+Package.resolved
+
+# --- Xcode ---
 xcuserdata/
 DerivedData/
-.swiftpm/configuration/registries.json
-.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
 
-/xtool
-*.ipa
+# --- macOS ---
+.DS_Store
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# --- Workspace data (21 GB, tự sinh bằng tools/build_all.sh) ---
+workspace/
