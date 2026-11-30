@@ -81,8 +81,9 @@ struct ContentView: View {
     @StateObject private var downloadManager = DownloadManager.shared
     @State private var inputURL = ""
     @State private var showURLImport = false
-    @State private var showClearAlert = false
     @State private var showVersion = false
+    @State private var showLog = false
+    @Environment(\.scenePhase) private var scenePhase
     
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -101,24 +102,35 @@ struct ContentView: View {
                     // URL Input Card
                     URLInputCard(inputURL: $inputURL, onDownload: startDownload)
 
-                    // Downloads List
-                    if downloadManager.downloads.isEmpty {
-                        EmptyStateView()
-                    } else {
-                        DownloadsListView(downloadManager: downloadManager)
+                    // Error banner
+                    if let banner = downloadManager.lastErrorBanner {
+                        ErrorBanner(message: banner) {
+                            withAnimation { downloadManager.lastErrorBanner = nil }
+                        } onShowLog: {
+                            showLog = true
+                        }
                     }
+
+                    // Downloads List
+                    DownloadsListView(downloadManager: downloadManager)
                 }
             }
             .navigationTitle("VideoDownloader")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    if !downloadManager.downloads.isEmpty {
-                        Button(role: .destructive) {
-                            showClearAlert = true
-                        } label: {
-                            Label("Xoá hoàn tất", systemImage: "trash")
-                                .labelStyle(.iconOnly)
+                    Button {
+                        showLog = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "exclamationmark.bubble")
+                                .font(.system(size: 18, weight: .medium))
+                            if !downloadManager.errors.isEmpty {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                    .offset(x: 3, y: -2)
+                            }
                         }
                     }
                 }
@@ -143,40 +155,16 @@ struct ContentView: View {
                 ImportFromClipboardView()
             }
             .sheet(isPresented: $showVersion) {
-                VStack(spacing: 20) {
-                    Spacer()
-                    
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 60))
-                        .foregroundStyle(Color.blueGradientCompat)
-                    
-                    Text("VideoDownloader")
-                        .font(.title.bold())
-                    
-                    Text("Version \(appVersion)")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    
-                    Text("Tải video từ TikTok, Twitter, Facebook, Instagram...")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                    
-                    Spacer()
-                    
-                    Button("Đóng") { showVersion = false }
-                        .buttonStyle(.borderedProminent)
-                }
-                .padding()
+                VersionView(appVersion: appVersion)
             }
-            .alert("Xoá các video đã tải xong?", isPresented: $showClearAlert) {
-                Button("Huỷ", role: .cancel) {}
-                Button("Xoá", role: .destructive) {
-                    downloadManager.clearCompleted()
+            .sheet(isPresented: $showLog) {
+                LogView(downloadManager: downloadManager)
+            }
+            .onChange(of: scenePhase) { phase in
+                // Quay lại app → quét lại đĩa (file có thể bị xoá ở ngoài / Files app)
+                if phase == .active {
+                    downloadManager.refreshDownloadedFiles()
                 }
-            } message: {
-                Text("Chỉ xoá video đã tải hoàn tất. Video đang tải sẽ không bị ảnh hưởng.")
             }
         }
     }
@@ -193,6 +181,45 @@ struct ContentView: View {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             inputURL = ""
         }
+    }
+}
+
+/// Banner lỗi gần nhất
+struct ErrorBanner: View {
+    let message: String
+    let onDismiss: () -> Void
+    let onShowLog: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Tải thất bại")
+                    .font(.caption.weight(.semibold))
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button("Xem log", action: onShowLog)
+                .font(.caption.weight(.semibold))
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.orange.opacity(0.12))
+        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
 
@@ -295,89 +322,206 @@ struct URLInputCard: View {
     }
 }
 
-/// Empty State đẹp mắt
-struct EmptyStateView: View {
-    var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-
-            ZStack {
-                Circle()
-                    .fill(Color.blueGradientCompat.opacity(0.15))
-                    .frame(width: 100, height: 100)
-
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 48))
-                    .foregroundStyle(Color.blueGradientCompat)
-            }
-
-            VStack(spacing: 8) {
-                Text("Chưa có video nào")
-                    .font(.title2.bold())
-
-                Text("Dán link vào ô trên hoặc chia sẻ video\n từ Safari, YouTube, TikTok...")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Spacer()
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 32)
-    }
-}
-
-/// Downloads List
+/// List gồm 2 phần: Đang tải + Đã tải
 struct DownloadsListView: View {
     @ObservedObject var downloadManager: DownloadManager
 
     var body: some View {
         List {
+            // --- Đang tải ---
+            if !downloadManager.downloads.isEmpty {
+                Section {
+                    ForEach(downloadManager.downloads) { download in
+                        ActiveDownloadRow(download: download)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                } header: {
+                    SectionHeader(
+                        title: "Đang tải",
+                        count: downloadManager.downloads.count,
+                        tint: .blue
+                    )
+                }
+            }
+
+            // --- Đã tải (quét từ đĩa) ---
             Section {
-                ForEach(downloadManager.downloads) { download in
-                    DownloadRow(download: download)
+                if downloadManager.downloadedFiles.isEmpty {
+                    EmptyDownloadedHint()
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else {
+                    ForEach(downloadManager.downloadedFiles) { file in
+                        DownloadedFileRow(file: file) {
+                            downloadManager.deleteDownloadedFile(file)
+                        }
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                }
-                .onDelete { indexSet in
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        downloadManager.removeDownloads(at: indexSet)
+                    }
+                    .onDelete { indexSet in
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            downloadManager.deleteDownloadedFiles(at: indexSet)
+                        }
                     }
                 }
             } header: {
-                HStack {
-                    Text("Đang tải / Đã tải")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text("\(downloadManager.downloads.count)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
-                }
-                .textCase(nil)
-                .padding(.vertical, 4)
+                SectionHeader(
+                    title: "Đã tải",
+                    count: downloadManager.downloadedFiles.count,
+                    tint: .green
+                )
             }
         }
         .listStyle(.plain)
         .scrollContentBackgroundCompat(.hidden)
+        .refreshable {
+            downloadManager.refreshDownloadedFiles()
+        }
     }
 }
 
-/// Row download với thiết kế card đẹp
-struct DownloadRow: View {
+struct SectionHeader: View {
+    let title: String
+    let count: Int
+    let tint: Color
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Spacer()
+            Text("\(count)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
+        }
+        .textCase(nil)
+        .padding(.vertical, 4)
+    }
+}
+
+struct EmptyDownloadedHint: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "tray")
+                .font(.system(size: 22))
+                .foregroundStyle(.tertiary)
+            Text("Chưa có video nào trong máy. Dán link phía trên để tải.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Row cho video đã tải (file thật trên đĩa)
+struct DownloadedFileRow: View {
+    let file: DownloadedFile
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.green.opacity(0.15))
+                    .frame(width: 56, height: 56)
+
+                Image(systemName: "play.rectangle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.green)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(file.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+
+                Text("\(formatBytes(file.size)) • \(formatDate(file.createdAt))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.04), radius: 6, x: 0, y: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            VideoFileActions.open(file.url)
+        }
+        .contextMenu {
+            Button {
+                VideoFileActions.open(file.url)
+            } label: {
+                Label("Mở video", systemImage: "play.fill")
+            }
+
+            Button {
+                VideoFileActions.share(file.url)
+            } label: {
+                Label("Chia sẻ", systemImage: "square.and.arrow.up")
+            }
+
+            Button(role: .destructive, action: onDelete) {
+                Label("Xoá", systemImage: "trash")
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive, action: onDelete) {
+                Label("Xoá", systemImage: "trash")
+            }
+            .tint(.red)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                VideoFileActions.share(file.url)
+            } label: {
+                Label("Chia sẻ", systemImage: "square.and.arrow.up")
+            }
+            .tint(.blue)
+        }
+    }
+
+    private func formatBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    private func formatDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+}
+
+/// Row cho item đang tải
+struct ActiveDownloadRow: View {
     @ObservedObject var download: DownloadItem
-    @State private var showContextMenu = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                // Thumbnail / Icon
                 ZStack {
                     RoundedRectangle(cornerRadius: 10)
                         .fill(backgroundColorForStatus)
@@ -388,7 +532,6 @@ struct DownloadRow: View {
                         .foregroundStyle(iconColorForStatus)
                 }
 
-                // Info
                 VStack(alignment: .leading, spacing: 4) {
                     Text(displayTitle)
                         .font(.subheadline.weight(.medium))
@@ -403,8 +546,14 @@ struct DownloadRow: View {
 
                 Spacer()
 
-                // Progress / Actions
-                trailingView
+                Button {
+                    DownloadManager.shared.cancelDownload(id: download.id)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.vertical, 12)
             .padding(.horizontal, 12)
@@ -415,7 +564,7 @@ struct DownloadRow: View {
             )
 
             // Progress bar
-            if download.progress > 0 && download.progress < 1 {
+            if download.status == .downloading {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 3)
@@ -424,48 +573,13 @@ struct DownloadRow: View {
 
                         RoundedRectangle(cornerRadius: 3)
                             .fill(Color.blueGradientCompat)
-                            .frame(width: geo.size.width * download.progress, height: 6)
+                            .frame(width: geo.size.width * max(0, min(1, download.progress)), height: 6)
                             .animation(.linear(duration: 0.2), value: download.progress)
                     }
                 }
                 .frame(height: 6)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
-            }
-
-            // File size info when completed
-            if download.status == .completed, download.fileSize > 0 {
-                HStack {
-                    Spacer()
-                    Text(formatBytes(download.fileSize))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            }
-        }
-        .contextMenu {
-            contextMenuItems
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                    DownloadManager.shared.removeDownload(id: download.id)
-                }
-            } label: {
-                Label("Xoá", systemImage: "trash")
-            }
-            .tint(.red)
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            if download.status == .completed {
-                Button {
-                    download.shareFile()
-                } label: {
-                    Label("Chia sẻ", systemImage: "square.and.arrow.up")
-                }
-                .tint(.blue)
             }
         }
     }
@@ -483,7 +597,7 @@ struct DownloadRow: View {
         case .downloading:
             return "\(Int(download.progress * 100))% • \(formatBytes(download.downloadedBytes))/\(formatBytes(download.fileSize))"
         case .completed:
-            return "Hoàn tất • \(formatBytes(download.fileSize))"
+            return "Hoàn tất"
         case .failed(let error):
             return "Lỗi: \(error)"
         }
@@ -527,60 +641,104 @@ struct DownloadRow: View {
         }
     }
 
-    @ViewBuilder
-    private var trailingView: some View {
-        switch download.status {
-        case .pending:
-            ProgressView()
-                .scaleEffect(0.8)
-        case .extracting:
-            ProgressView()
-                .scaleEffect(0.8)
-        case .downloading:
-            Text("\(Int(download.progress * 100))%")
-                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                .foregroundStyle(.blue)
-                .numericTextTransitionCompat()
-                .animation(.easeInOut(duration: 0.2), value: download.progress)
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.title2)
-                .foregroundStyle(.green)
-        case .failed:
-            Image(systemName: "exclamationmark.circle.fill")
-                .font(.title2)
-                .foregroundStyle(.red)
-        }
-    }
-
-    @ViewBuilder
-    private var contextMenuItems: some View {
-        if download.status == .completed {
-            Button {
-                download.openFile()
-            } label: {
-                Label("Mở video", systemImage: "play.fill")
-            }
-
-            Button {
-                download.shareFile()
-            } label: {
-                Label("Chia sẻ", systemImage: "square.and.arrow.up")
-            }
-        }
-
-        Button(role: .destructive) {
-            DownloadManager.shared.removeDownload(id: download.id)
-        } label: {
-            Label(download.status == .completed ? "Xoá" : "Huỷ tải", systemImage: "trash")
-        }
-    }
-
     private func formatBytes(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useKB, .useMB, .useGB]
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
+    }
+}
+
+/// Sheet log lỗi
+struct LogView: View {
+    @ObservedObject var downloadManager: DownloadManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        navigationStackCompat {
+            Group {
+                if downloadManager.errors.isEmpty {
+                    VStack(spacing: 16) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.green)
+                        Text("Không có lỗi nào trong phiên này")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(downloadManager.errors) { item in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(item.date, style: .time)
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                Text(item.message)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.primary)
+                                Text(item.sourceURL)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Log lỗi")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if !downloadManager.errors.isEmpty {
+                        Button("Xoá hết", role: .destructive) {
+                            downloadManager.clearErrors()
+                        }
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+struct VersionView: View {
+    let appVersion: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 60))
+                .foregroundStyle(Color.blueGradientCompat)
+
+            Text("VideoDownloader")
+                .font(.title.bold())
+
+            Text("Version \(appVersion)")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            Text("Tải video từ TikTok, Twitter, Facebook, Instagram...")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+
+            Spacer()
+
+            Button("Đóng") { dismiss() }
+                .buttonStyle(.borderedProminent)
+        }
+        .padding()
     }
 }
 
@@ -636,7 +794,9 @@ struct ImportFromClipboardView: View {
                         }
 
                         Button(action: {
-                            DownloadManager.shared.addDownload(url: URL(string: clipboardURL)!)
+                            if let url = URL(string: clipboardURL) {
+                                DownloadManager.shared.addDownload(url: url)
+                            }
                             dismiss()
                         }) {
                             Text("Tải video này")

@@ -25,9 +25,35 @@ enum DownloadStatus: Equatable {
             return false
         }
     }
+
+    /// Item còn đang chạy (hiện ở mục "Đang tải")
+    var isActive: Bool {
+        switch self {
+        case .pending, .extracting, .downloading: return true
+        case .completed, .failed: return false
+        }
+    }
 }
 
-/// Model một download item
+/// File video đã tải xong — nguồn sự thật là thư mục trên đĩa, không phải UserDefaults.
+struct DownloadedFile: Identifiable, Hashable {
+    let url: URL
+    let size: Int64
+    let createdAt: Date
+
+    var id: String { url.path }
+    var name: String { url.lastPathComponent }
+}
+
+/// Một lần tải thất bại (hiện trong sheet log)
+struct DownloadError: Identifiable, Hashable {
+    let id = UUID()
+    let date = Date()
+    let message: String
+    let sourceURL: String
+}
+
+/// Model một download item (chỉ tồn tại trong lúc đang tải)
 final class DownloadItem: Identifiable, ObservableObject {
     let id = UUID()
     let originalURL: URL  // URL gốc (trang web)
@@ -43,28 +69,27 @@ final class DownloadItem: Identifiable, ObservableObject {
     @Published var downloadedBytes: Int64 = 0
     @Published var thumbnailURL: URL?
     @Published var duration: TimeInterval?
-    
+
     private var cookies: [HTTPCookie] = []
     private var capturedHeaders: [String: String] = [:]
-    private var task: URLSessionDownloadTask?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     init(url: URL) {
         self.originalURL = url
     }
-    
+
     func setCookies(_ cookies: [HTTPCookie]) {
         self.cookies = cookies
     }
-    
+
     func getCookies() -> [HTTPCookie] {
         return cookies
     }
-    
+
     func setCapturedHeaders(_ headers: [String: String]) {
         self.capturedHeaders = headers
     }
-    
+
     func getCapturedHeaders() -> [String: String] {
         return capturedHeaders
     }
@@ -84,18 +109,7 @@ final class DownloadItem: Identifiable, ObservableObject {
     }
 
     func cancel() {
-        task?.cancel()
-        task = nil
-        status = .failed("Da huy")
         cleanupBackgroundTask()
-        // Delete partial file if exists
-        if let fileURL = localFileURL {
-            let fileManager = FileManager.default
-            if fileManager.fileExists(atPath: fileURL.path) {
-                try? fileManager.removeItem(at: fileURL)
-                AppLog.info("Deleted partial file: \(fileURL.lastPathComponent)")
-            }
-        }
     }
 
     func updateProgress(_ progress: Double, downloaded: Int64, total: Int64) {
@@ -110,44 +124,57 @@ final class DownloadItem: Identifiable, ObservableObject {
         let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? nil
         DispatchQueue.main.async {
             self.localFileURL = fileURL
-            self.status = .completed
             self.progress = 1
             if let size {
                 self.fileSize = size
                 self.downloadedBytes = size
             }
             self.cleanupBackgroundTask()
+            self.status = .completed
         }
     }
 
     func fail(error: Error) {
         DispatchQueue.main.async {
-            self.status = .failed(error.localizedDescription)
             self.cleanupBackgroundTask()
+            self.status = .failed(error.localizedDescription)
         }
     }
 
-    func openFile() {
+    private func cleanupBackgroundTask() {
         #if os(iOS) || os(macOS)
-        guard let fileURL = localFileURL else {
-            AppLog.error("DownloadItem: openFile() - localFileURL is nil")
+        if backgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTaskID)
+            backgroundTaskID = .invalid
+        }
+        #endif
+    }
+}
+
+/// Mở / chia sẻ file video trên đĩa
+enum VideoFileActions {
+    #if os(iOS) || os(macOS)
+    static func open(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            AppLog.error("VideoFileActions: file không tồn tại: \(url.path)")
             return
         }
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            AppLog.error("DownloadItem: openFile() - file not found: \(fileURL.path)")
-            return
-        }
-        AppLog.info("DownloadItem: openFile() - \(fileURL.path)")
-        let player = AVPlayer(url: fileURL)
+        AppLog.info("VideoFileActions: mở \(url.lastPathComponent)")
+        let player = AVPlayer(url: url)
         let playerVC = AVPlayerViewController()
         playerVC.player = player
         playerVC.allowsPictureInPicturePlayback = true
-        if let topVC = Self.topViewController() {
-            topVC.present(playerVC, animated: true) {
-                player.play()
-            }
+        if let topVC = topViewController() {
+            topVC.present(playerVC, animated: true) { player.play() }
         }
-        #endif
+    }
+
+    static func share(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let activityVC = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let topVC = topViewController() {
+            topVC.present(activityVC, animated: true)
+        }
     }
 
     /// View controller trên cùng — context menu/sheet có thể đang chiếm rootVC,
@@ -162,45 +189,97 @@ final class DownloadItem: Identifiable, ObservableObject {
         }
         return top
     }
-    
-    func shareFile() {
-        #if os(iOS) || os(macOS)
-        guard let fileURL = localFileURL else { return }
-        let activityVC = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-           let rootVC = windowScene.windows.first?.rootViewController {
-            rootVC.present(activityVC, animated: true)
-        }
-        #endif
-    }
-    
-    private func cleanupBackgroundTask() {
-        #if os(iOS) || os(macOS)
-        if backgroundTaskID != .invalid {
-            UIApplication.shared.endBackgroundTask(backgroundTaskID)
-            backgroundTaskID = .invalid
-        }
-        #endif
-    }
+    #endif
 }
 
-/// Quản lý tất cả download
+/// Quản lý download: `downloads` chỉ chứa item ĐANG tải; `downloadedFiles` quét từ đĩa.
 final class DownloadManager: ObservableObject {
     static let shared = DownloadManager()
 
+    /// Item đang tải — tải xong hoặc lỗi thì biến khỏi danh sách này
     @Published private(set) var downloads: [DownloadItem] = []
+    /// File video có thật trong Documents/VideoDownloader/Downloads
+    @Published private(set) var downloadedFiles: [DownloadedFile] = []
+    /// Lỗi trong phiên này (sheet log)
+    @Published private(set) var errors: [DownloadError] = []
+    /// Banner lỗi gần nhất dưới ô nhập link
+    @Published var lastErrorBanner: String?
 
-    private let downloadsKey = "VideoDownloader.downloads"
     private var cancellables = Set<AnyCancellable>()
+    private let legacyStateKey = "VideoDownloader.downloads"
+
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi"]
 
     private init() {
-        loadPersistedDownloads()
+        // Bản cũ lưu item dở dang vào UserDefaults → mở app lại thành "Đang chờ" vĩnh viễn.
+        // Giờ đĩa là nguồn sự thật, xoá state cũ một lần.
+        UserDefaults.standard.removeObject(forKey: legacyStateKey)
+        refreshDownloadedFiles()
     }
+
+    // MARK: - Thư mục
+
+    var downloadsDirectory: URL {
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documentsURL.appendingPathComponent("VideoDownloader/Downloads", isDirectory: true)
+    }
+
+    /// Quét lại file video trên đĩa
+    func refreshDownloadedFiles() {
+        let fm = FileManager.default
+        let dir = downloadsDirectory
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let keys: [URLResourceKey] = [.fileSizeKey, .creationDateKey, .contentModificationDateKey, .isRegularFileKey]
+        let urls = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+
+        var files: [DownloadedFile] = []
+        for url in urls {
+            guard Self.videoExtensions.contains(url.pathExtension.lowercased()) else { continue }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true else { continue }
+            let size = Int64(values.fileSize ?? 0)
+            guard size > 0 else { continue }  // file 0 byte = tải hỏng, không hiện
+            let date = values.creationDate ?? values.contentModificationDate ?? Date.distantPast
+            files.append(DownloadedFile(url: url, size: size, createdAt: date))
+        }
+
+        files.sort { $0.createdAt > $1.createdAt }
+        let result = files
+        if Thread.isMainThread {
+            downloadedFiles = result
+        } else {
+            DispatchQueue.main.async { self.downloadedFiles = result }
+        }
+        AppLog.info("DownloadManager: quét đĩa → \(result.count) video")
+    }
+
+    func deleteDownloadedFile(_ file: DownloadedFile) {
+        do {
+            try FileManager.default.removeItem(at: file.url)
+            AppLog.info("DownloadManager: xoá file \(file.name)")
+        } catch {
+            AppLog.error("DownloadManager: xoá file lỗi: \(error)")
+            recordError("Không xoá được \(file.name): \(error.localizedDescription)", source: file.name)
+        }
+        refreshDownloadedFiles()
+    }
+
+    func deleteDownloadedFiles(at offsets: IndexSet) {
+        for index in offsets where downloadedFiles.indices.contains(index) {
+            let file = downloadedFiles[index]
+            try? FileManager.default.removeItem(at: file.url)
+            AppLog.info("DownloadManager: xoá file \(file.name)")
+        }
+        refreshDownloadedFiles()
+    }
+
+    // MARK: - Thêm download
 
     /// Thêm download với trích xuất video tự động
     func addDownloadWithExtraction(url: URL) async {
-        // Avoid duplicate if same original URL already exists and not failed
-        if downloads.contains(where: { $0.originalURL == url && $0.status != .completed && $0.status != .failed("") }) {
+        // Đã có item cùng URL đang chạy → không tạo trùng
+        if downloads.contains(where: { $0.originalURL == url }) {
             AppLog.info("DownloadManager: Duplicate URL skipped: \(url.absoluteString)")
             return
         }
@@ -210,216 +289,93 @@ final class DownloadManager: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
-        // Thêm vào list ngay (trạng thái pending)
+        // Khi xong/lỗi → biến khỏi "Đang tải", ghi log lỗi nếu có
+        item.$status
+            .sink { [weak self] status in
+                switch status {
+                case .completed:
+                    self?.finishActive(item, error: nil)
+                case .failed(let message):
+                    self?.finishActive(item, error: message)
+                default:
+                    break
+                }
+            }
+            .store(in: &cancellables)
+
         await MainActor.run {
             downloads.insert(item, at: 0)
-            persistDownloads()
         }
 
-        // Bắt đầu extract
         await MainActor.run { item.status = .extracting }
-        AppLog.info("DownloadManager: Starting extraction...")
+        AppLog.info("DownloadManager: Starting extraction... \(url.absoluteString)")
         let result = await VideoExtractor.shared.extract(from: url)
 
+        if !result.isSuccess {
+            let message = result.title.isEmpty ? "Không trích xuất được video" : result.title
+            await MainActor.run { item.status = .failed(message) }
+            return
+        }
+
         await MainActor.run {
-            AppLog.info("DownloadManager: Extraction result: \(result.isSuccess ? "success" : "failed") - \(result.videoURL.absoluteString)")
-            if result.isSuccess {
-                item.videoURL = result.videoURL
-                item.title = result.title
-                item.thumbnailURL = result.thumbnailURL
-                item.duration = result.duration
-            } else {
-                item.status = .failed(result.title.isEmpty ? "Khong trich xuat duoc video" : result.title)
-            }
-            persistDownloads()
+            item.videoURL = result.videoURL
+            item.title = result.title
+            item.thumbnailURL = result.thumbnailURL
+            item.duration = result.duration
         }
-        
-        // Start download AFTER setting videoURL
-        if result.isSuccess {
-            await MainActor.run {
-                // Get cookies and captured headers from VideoExtractor
-                Task {
-                    let cookies = await VideoExtractor.shared.getCookies(for: result.videoURL)
-                    let capturedHeaders = await VideoExtractor.shared.getLastRequestHeaders()
-                    
-                    if !cookies.isEmpty {
-                        AppLog.info("DownloadManager: Got \(cookies.count) cookies for video download")
-                        item.setCookies(cookies)
-                    }
-                    if !capturedHeaders.isEmpty {
-                        AppLog.info("DownloadManager: Got captured headers: \(capturedHeaders.keys.joined(separator: ", "))")
-                        item.setCapturedHeaders(capturedHeaders)
-                    }
-                    
-                    // Download trực tiếp bằng background URLSession, dùng cookies + headers
-                    // capture được từ webview (Referer/UA/Sec-Fetch do BackgroundDownloader lo).
-                    // KHÔNG load lại video URL trong webview: TikTok/ATS huỷ navigation nên
-                    // không tải được gì, chỉ tốn 120s chờ rồi mới fallback.
-                    AppLog.info("DownloadManager: Using normal background download")
-                    await MainActor.run {
-                        item.start()
-                    }
-                }
-            }
-        }
+
+        let cookies = await VideoExtractor.shared.getCookies(for: result.videoURL)
+        let capturedHeaders = await VideoExtractor.shared.getLastRequestHeaders()
+        if !cookies.isEmpty { item.setCookies(cookies) }
+        if !capturedHeaders.isEmpty { item.setCapturedHeaders(capturedHeaders) }
+
+        await MainActor.run { item.start() }
     }
-    
-    // Non-async version for ShareExtension callback
+
     func addDownloadWithExtractionSync(url: URL) {
-        Task {
-            await addDownloadWithExtraction(url: url)
-        }
+        Task { await addDownloadWithExtraction(url: url) }
     }
 
-    /// Thêm download trực tiếp (URL video đã biết)
+    /// Thêm download từ URL người dùng dán (có thể là trang web → luôn extract)
     func addDownload(url: URL) {
-        // Không gán videoURL = url: url có thể là TRANG web (TikTok short link, trang player…)
-        // → phải extract để lấy URL file video thật.
-        Task {
-            await addDownloadWithExtraction(url: url)
-        }
+        Task { await addDownloadWithExtraction(url: url) }
     }
 
-    func removeDownload(id: UUID) {
-        if let index = downloads.firstIndex(where: { $0.id == id }) {
-            let item = downloads[index]
-            item.cancel()
+    /// Huỷ một item đang tải
+    func cancelDownload(id: UUID) {
+        guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
+        let item = downloads[index]
+        item.cancel()
+        downloads.remove(at: index)
+        AppLog.info("DownloadManager: huỷ tải \(item.originalURL.absoluteString)")
+    }
+
+    // MARK: - Kết thúc item
+
+    private func finishActive(_ item: DownloadItem, error: String?) {
+        if let error {
+            AppLog.error("DownloadManager: tải thất bại \(item.originalURL.absoluteString) — \(error)")
+            recordError(error, source: item.originalURL.absoluteString)
+            lastErrorBanner = error
+        } else {
+            AppLog.info("DownloadManager: tải xong \(item.localFileURL?.lastPathComponent ?? "?")")
+            // Refresh đĩa trước để mục "Đã tải" đã có file khi row biến mất
+            refreshDownloadedFiles()
+        }
+
+        // Bỏ khỏi danh sách đang tải (có animation ở UI)
+        if let index = downloads.firstIndex(where: { $0.id == item.id }) {
             downloads.remove(at: index)
-            persistDownloads()
         }
     }
 
-    func removeDownloads(at offsets: IndexSet) {
-        for index in offsets {
-            let item = downloads[index]
-            item.cancel()
-        }
-        downloads.remove(atOffsets: offsets)
-        persistDownloads()
+    private func recordError(_ message: String, source: String) {
+        errors.insert(DownloadError(message: message, sourceURL: source), at: 0)
+        if errors.count > 50 { errors.removeLast(errors.count - 50) }
     }
 
-    func clearCompleted() {
-        downloads.removeAll { $0.status == .completed }
-        persistDownloads()
-    }
-
-    private func persistDownloads() {
-        // Only persist metadata, not the actual files
-        let data = downloads.compactMap { item -> [String: Any]? in
-            guard item.status == .completed || item.status == .downloading || item.status == .pending || item.status == .extracting else { return nil }
-            return [
-                "id": item.id.uuidString,
-                "originalURL": item.originalURL.absoluteString,
-                "videoURL": item.videoURL?.absoluteString ?? "",
-                "title": item.title,
-                "progress": item.progress,
-                "status": statusToString(item.status),
-                "fileSize": item.fileSize,
-                "downloadedBytes": item.downloadedBytes,
-                "localFilePath": item.localFileURL?.path ?? "",
-                "thumbnailURL": item.thumbnailURL?.absoluteString ?? "",
-                "duration": item.duration ?? 0,
-                "createdAt": item.createdAt.timeIntervalSince1970
-            ]
-        }
-
-        UserDefaults.standard.set(data, forKey: downloadsKey)
-    }
-
-    private func loadPersistedDownloads() {
-        guard let data = UserDefaults.standard.array(forKey: downloadsKey) as? [[String: Any]] else { return }
-
-        for dict in data {
-            guard let urlString = dict["originalURL"] as? String,
-                  let url = URL(string: urlString),
-                  let idString = dict["id"] as? String,
-                  let _ = UUID(uuidString: idString) else { continue }
-
-            let item = DownloadItem(url: url)
-            item.title = dict["title"] as? String ?? ""
-            item.progress = dict["progress"] as? Double ?? 0
-            item.fileSize = dict["fileSize"] as? Int64 ?? 0
-            item.downloadedBytes = dict["downloadedBytes"] as? Int64 ?? 0
-            item.videoURL = (dict["videoURL"] as? String).flatMap(URL.init)
-            item.thumbnailURL = (dict["thumbnailURL"] as? String).flatMap(URL.init)
-            item.duration = dict["duration"] as? TimeInterval
-
-            if let statusString = dict["status"] as? String {
-                item.status = stringToStatus(statusString)
-            }
-
-            if let filePath = dict["localFilePath"] as? String, !filePath.isEmpty {
-                item.localFileURL = URL(fileURLWithPath: filePath)
-            }
-
-            item.objectWillChange
-                .sink { [weak self] _ in self?.objectWillChange.send() }
-                .store(in: &cancellables)
-
-            downloads.append(item)
-
-            // Resume incomplete downloads
-            if item.status == .downloading || item.status == .pending || item.status == .extracting {
-                // Không có videoURL nghĩa là chưa extract xong (hoặc bị mất khi lưu):
-                // KHÔNG tải originalURL vì đó là trang HTML, không phải video.
-                if item.status == .extracting || item.videoURL == nil {
-                    AppLog.info("DownloadManager: Resume \(urlString) — extract lại (videoURL nil hoặc đang extract)")
-                    item.status = .pending
-                    Task {
-                        await addDownloadWithExtraction(url: item.originalURL)
-                    }
-                } else if !isVideoFileURL(item.videoURL!) {
-                    // videoURL là trang web (short link TikTok...) chứ không phải file video thật
-                    // → extract lại để lấy URL video
-                    AppLog.info("DownloadManager: Resume \(urlString) — videoURL là trang web, extract lại")
-                    item.status = .pending
-                    Task {
-                        await addDownloadWithExtraction(url: item.originalURL)
-                    }
-                } else {
-                    item.start()
-                }
-            }
-            // Completed items: validate file still exists
-            else if item.status == .completed {
-                if let fileURL = item.localFileURL,
-                   !FileManager.default.fileExists(atPath: fileURL.path) {
-                    AppLog.warning("DownloadManager: Completed file missing, re-extract: \(urlString)")
-                    item.status = .pending
-                    Task {
-                        await addDownloadWithExtraction(url: item.originalURL)
-                    }
-                }
-            }
-        }
-    }
-
-    private func isVideoFileURL(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if ["mp4", "mov", "m4v", "webm", "mkv", "avi", "m3u8"].contains(ext) { return true }
-        let query = url.query?.lowercased() ?? ""
-        return query.contains("mime_type=video_mp4") || query.contains("mime_type=video_hls") || query.contains("video/mp4") || query.contains("video/hls")
-    }
-
-    private func statusToString(_ status: DownloadStatus) -> String {
-        switch status {
-        case .pending: return "pending"
-        case .extracting: return "extracting"
-        case .downloading: return "downloading"
-        case .completed: return "completed"
-        case .failed(let err): return "failed:\(err)"
-        }
-    }
-
-    private func stringToStatus(_ string: String) -> DownloadStatus {
-        if string == "pending" { return .pending }
-        if string == "extracting" { return .extracting }
-        if string == "downloading" { return .downloading }
-        if string == "completed" { return .completed }
-        if string.hasPrefix("failed:") {
-            let err = String(string.dropFirst("failed:".count))
-            return .failed(err)
-        }
-        return .pending
+    func clearErrors() {
+        errors.removeAll()
+        lastErrorBanner = nil
     }
 }
