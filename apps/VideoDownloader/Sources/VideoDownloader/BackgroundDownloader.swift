@@ -100,8 +100,34 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
         let key = downloadTask.taskDescription ?? downloadTask.originalRequest?.url?.absoluteString ?? ""
         guard let item = activeDownloads[key] else { return }
 
-        // Move file to permanent location
+        // Trang web (HTML) cũng "tải xong" nhưng không phải video: TikTok short link,
+        // trang chặn, trang đăng nhập… Kiểm tra MIME + dung lượng trước khi nhận.
+        let response = downloadTask.response as? HTTPURLResponse
+        let mime = (response?.mimeType ?? "").lowercased()
+        let expected = downloadTask.countOfBytesExpectedToReceive
+        let received = downloadTask.countOfBytesReceived
+        let status = response?.statusCode ?? 0
+
         let fileManager = FileManager.default
+        let actualSize = (try? fileManager.attributesOfItem(atPath: location.path)[.size] as? Int64) ?? nil
+        let size = actualSize ?? received
+
+        let looksHTML = mime.contains("html") || mime.contains("json") || mime.contains("text/plain")
+        let tooSmall = size < 50_000
+
+        if looksHTML || tooSmall || status >= 400 {
+            AppLog.error("BackgroundDownloader: Không phải video (mime=\(mime), status=\(status), size=\(size), expected=\(expected)) — bỏ file")
+            activeDownloads.removeValue(forKey: key)
+            item.fail(error: NSError(
+                domain: "VideoDownloader",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "Máy chủ trả về trang web thay vì video (mime: \(mime.isEmpty ? "?" : mime), \(size) byte). Thử lại sau."]
+            ))
+            return
+        }
+
+        // Move file to permanent location
         let documentsURL = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let downloadsDir = documentsURL.appendingPathComponent("VideoDownloader/Downloads", isDirectory: true)
 
@@ -117,7 +143,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
 
         do {
             try fileManager.moveItem(at: location, to: destinationURL)
-            AppLog.info("BackgroundDownloader: Saved file to \(destinationURL.path)")
+            AppLog.info("BackgroundDownloader: Saved file to \(destinationURL.path) (\(size) bytes)")
             item.complete(fileURL: destinationURL)
         } catch {
             AppLog.error("BackgroundDownloader: Failed to move file: \(error)")

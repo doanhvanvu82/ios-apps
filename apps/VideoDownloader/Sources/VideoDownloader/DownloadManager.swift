@@ -106,10 +106,15 @@ final class DownloadItem: Identifiable, ObservableObject {
     }
 
     func complete(fileURL: URL) {
+        let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? nil
         DispatchQueue.main.async {
             self.localFileURL = fileURL
             self.status = .completed
             self.progress = 1
+            if let size {
+                self.fileSize = size
+                self.downloadedBytes = size
+            }
             self.cleanupBackgroundTask()
         }
     }
@@ -335,8 +340,11 @@ final class DownloadManager: ObservableObject {
 
             // Resume incomplete downloads
             if item.status == .downloading || item.status == .pending || item.status == .extracting {
-                if item.status == .extracting {
-                    // Re-extract
+                // Không có videoURL nghĩa là chưa extract xong (hoặc bị mất khi lưu):
+                // KHÔNG tải originalURL vì đó là trang HTML, không phải video.
+                if item.status == .extracting || item.videoURL == nil {
+                    AppLog.info("DownloadManager: Resume \(urlString) — extract lại (videoURL nil hoặc đang extract)")
+                    item.status = .pending
                     Task {
                         await addDownloadWithExtraction(url: item.originalURL)
                     }
