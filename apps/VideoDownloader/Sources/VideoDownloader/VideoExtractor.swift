@@ -1,13 +1,13 @@
 import Foundation
 
-/// Trích xuất URL video thật từ trang web (TikTok, YouTube, Twitter, Facebook...)
-/// Dùng WKWebView ẩn, chèn script trích xuất, đợi kết quả qua message handler.
-
 #if os(iOS) || os(macOS)
 import WebKit
 import Combine
+import UIKit
 #endif
 
+/// Trích xuất URL video thật từ trang web (TikTok, YouTube, Twitter, Facebook...)
+/// Dùng WKWebView ẩn, chèn script trích xuất, đợi kết quả qua message handler.
 final class VideoExtractor: NSObject, ObservableObject {
     static let shared = VideoExtractor()
 
@@ -59,7 +59,8 @@ final class VideoExtractor: NSObject, ObservableObject {
         
         AppLog.info("VideoExtractor: init() completed")
     }
-
+    
+#if os(iOS) || os(macOS)
     private func ensureWebView() {
         if isWebViewReady { return }
         AppLog.info("VideoExtractor: ensureWebView() creating WKWebView on MainActor")
@@ -165,7 +166,7 @@ final class VideoExtractor: NSObject, ObservableObject {
             let userScript = WKUserScript(source: interceptScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
             config.userContentController.addUserScript(userScript)
             AppLog.info("VideoExtractor: WKWebViewConfiguration created with intercept script")
-
+            
             self.webView = WKWebView(frame: .zero, configuration: config)
             AppLog.info("VideoExtractor: WKWebView created")
             self.webView?.isHidden = true
@@ -175,7 +176,6 @@ final class VideoExtractor: NSObject, ObservableObject {
         }
     }
     
-#if !HARNESS_BUILD
     /// Lấy headers đã capture từ WebView
     func getLastRequestHeaders() async -> [String: String] {
         return lastCapturedHeaders
@@ -274,9 +274,7 @@ final class VideoExtractor: NSObject, ObservableObject {
             AppLog.info("VideoExtractor: extract() setup completed")
         }
     }
-#endif
     
-#if !HARNESS_BUILD
     /// Download video in WebView session (uses WebView's cookies/headers/token)
     /// Returns local file URL
     func downloadVideoInWebView(item: DownloadItem) async -> URL? {
@@ -412,7 +410,7 @@ final class VideoExtractor: NSObject, ObservableObject {
     private func clearPersistedExtractionState() {
         UserDefaults.standard.removeObject(forKey: extractionStateKey)
     }
-
+    
     private func finish(with result: ExtractionResult) {
         timeoutTask?.cancel()
         timeoutTask = nil
@@ -427,217 +425,7 @@ final class VideoExtractor: NSObject, ObservableObject {
             cont.resume(returning: result)
         }
     }
-}
-#endif
 
-/// Kết quả trích xuất
-struct ExtractionResult {
-    let videoURL: URL
-    let hlsURL: URL?
-    let title: String
-    let thumbnailURL: URL?
-    let duration: TimeInterval?
-
-    static func failure(_ error: String) -> ExtractionResult {
-        ExtractionResult(videoURL: URL(string: "about:blank")!, hlsURL: nil, title: error, thumbnailURL: nil, duration: nil)
-    }
-
-    var isSuccess: Bool {
-        videoURL.scheme != nil && videoURL.host != nil && videoURL.absoluteString != "about:blank"
-    }
-    
-    /// URL ưu tiên: HLS cho adaptive quality, fallback MP4
-    var preferredURL: URL {
-        hlsURL ?? videoURL
-    }
-}
-
-#if os(iOS) || os(macOS)
-// MARK: - WKScriptMessageHandler
-extension VideoExtractor: WKScriptMessageHandler {
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "videoExtractor",
-              let body = message.body as? [String: Any] else { 
-            AppLog.warning("VideoExtractor: Received unexpected message: \(message.body)")
-            return 
-        }
-
-        // Handle captured headers from fetch/XHR intercept
-        if let capturedHeaders = body["capturedHeaders"] as? [String: String],
-           let videoUrl = body["videoUrl"] as? String {
-            AppLog.info("VideoExtractor: Captured fetch headers for \(videoUrl): \(capturedHeaders)")
-            lastCapturedHeaders = capturedHeaders
-            hasCapturedHeaders = true
-            return
-        }
-
-        // Skip debug messages (they have "debug" key but not "videoURL"/"error" at top level)
-        if body["debug"] != nil && body["videoURL"] == nil && body["error"] == nil {
-            AppLog.info("VideoExtractor: Debug message: \(body["debug"] ?? "")")
-            return
-        }
-
-        AppLog.info("VideoExtractor: Received result message: \(body)")
-
-        if let error = body["error"] as? String {
-            AppLog.error("VideoExtractor: Extraction error: \(error)")
-            finish(with: .failure(error))
-            return
-        }
-
-        guard let videoURLString = body["videoURL"] as? String,
-              let videoURL = URL(string: videoURLString) else {
-            AppLog.error("VideoExtractor: No videoURL in result: \(body)")
-            finish(with: .failure("Khong tim thay video URL trong ket qua"))
-            return
-        }
-
-        let title = body["title"] as? String ?? ""
-        let thumbnail = (body["thumbnail"] as? String).flatMap(URL.init)
-        var duration = body["duration"] as? TimeInterval
-        // Handle NaN from TikTok
-        if let d = duration, d.isNaN {
-            duration = nil
-        }
-
-        AppLog.info("VideoExtractor: Success - videoURL: \(videoURLString), title: \(title)")
-        
-        let hlsURLString = body["hlsURL"] as? String
-        let hlsURL = hlsURLString.flatMap(URL.init)
-        
-        // Use HLS URL if available (adaptive quality), fallback to MP4
-        let finalURL = hlsURL ?? videoURL
-        
-        finish(with: ExtractionResult(videoURL: videoURL, hlsURL: hlsURL, title: title, thumbnailURL: thumbnail, duration: duration))
-    }
-}
-
-// MARK: - WKNavigationDelegate
-extension VideoExtractor: WKNavigationDelegate {
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let urlString = navigationAction.request.url?.absoluteString ?? ""
-        let isVideoNav = isVideoNavigation(urlString)
-        AppLog.info("VideoExtractor: decidePolicyFor: \(urlString), isDownloadingVideo: \(isDownloadingVideo), isVideoNav: \(isVideoNav)")
-        
-        // Capture headers when navigating to video files
-        if let request = navigationAction.request as? NSMutableURLRequest,
-           let url = request.url,
-           let ext = url.pathExtension.lowercased().isEmpty ? nil : url.pathExtension.lowercased(),
-           ["mp4", "m3u8", "webm", "mpd", "mkv", "mov"].contains(ext) || url.absoluteString.contains("get_file") || url.absoluteString.contains("mime_type=video") {
-            
-            var headers: [String: String] = [:]
-            if let allHTTPHeaderFields = request.allHTTPHeaderFields {
-                headers = allHTTPHeaderFields
-            }
-            
-            // Add missing critical headers from navigationAction
-            headers["Referer"] = webView.url?.absoluteString ?? ""
-            headers["Origin"] = "\(webView.url?.scheme ?? "https")://\(webView.url?.host ?? "")"
-            
-            // Add Sec-Fetch headers
-            headers["Sec-Fetch-Dest"] = "video"
-            headers["Sec-Fetch-Mode"] = "no-cors"
-            headers["Sec-Fetch-Site"] = "same-origin"
-            headers["Sec-Fetch-User"] = "?1"
-            headers["Upgrade-Insecure-Requests"] = "1"
-            headers["Accept"] = "video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5"
-            headers["Accept-Language"] = "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7"
-            headers["Accept-Encoding"] = "identity;q=1, *;q=0"
-            headers["Range"] = "bytes=0-"
-            
-            if !hasCapturedHeaders {
-                hasCapturedHeaders = true
-                lastCapturedHeaders = headers
-                AppLog.info("VideoExtractor: Captured request headers: \(headers)")
-            }
-            
-            // If we're downloading video in WebView session, cancel navigation and use captured headers for background download
-            if isDownloadingVideo {
-                AppLog.info("VideoExtractor: Canceling video navigation, using captured headers for background download")
-                // Resume the download continuation with captured headers
-                if let cont = pendingDownloadContinuation {
-                    pendingDownloadContinuation = nil
-                    isDownloadingVideo = false
-                    // Store captured headers for background download
-                    AppLog.info("VideoExtractor: Video navigation canceled, captured headers will be used for background download")
-                }
-                decisionHandler(.cancel)
-                return
-            }
-        }
-        
-        // Also cancel if navigating to video URL while downloading (in case isDownloadingVideo was reset)
-        if isDownloadingVideo && isVideoNavigation(urlString) {
-            AppLog.info("VideoExtractor: Canceling navigation to video URL (fallback check)")
-            decisionHandler(.cancel)
-            return
-        }
-        
-        decisionHandler(.allow)
-    }
-    
-    private func isVideoNavigation(_ urlString: String) -> Bool {
-        let lower = urlString.lowercased()
-        // Chỉ detect file video THỰC (có extension hoặc pattern API video TUYỆT ĐỐI),
-        // KHÔNG detect trang web có "/video/" trong path (vd TikTok: .../video/12345 là TRANG HTML).
-        // File video thực: .mp4, .m3u8, .webm, .mpd, .mkv, .mov, get_file, mime_type=video_mp4, video/hls
-        return lower.contains(".mp4") || lower.contains(".m3u8") || lower.contains(".webm") || 
-               lower.contains(".mpd") || lower.contains(".mkv") || lower.contains(".mov") ||
-               lower.contains("get_file") ||
-               lower.contains("mime_type=video_mp4") || lower.contains("mime_type=video_hls") ||
-               lower.contains("video/hls") || lower.contains("video/dash")
-        // LOẠI BỎ fallback "contains video nhưng không phải /video/" - quá rộng, bắt nhầm trang TikTok
-    }
-    
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        let urlString = webView.url?.absoluteString ?? "unknown"
-        let isVideoNav = isVideoNavigation(urlString)
-        AppLog.info("VideoExtractor: WebView didFinish navigation for \(urlString), isDownloadingVideo: \(isDownloadingVideo), isVideoNav: \(isVideoNav)")
-        
-        // If we're in video download mode (either flag or URL pattern), don't inject extraction script
-        if isDownloadingVideo || isVideoNav {
-            AppLog.info("VideoExtractor: Video download page loaded, not injecting extraction script")
-            // Navigation was cancelled in decidePolicyFor, headers captured
-            // The background download will use these headers
-            AppLog.info("VideoExtractor: Video download navigation completed/cancelled, headers captured for background download")
-            resetDownloadState()
-            return
-        }
-        
-        // Chen script trich xuat sau khi trang load xong
-        injectExtractionScript()
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        AppLog.error("VideoExtractor: WebView didFail navigation: \(error)")
-        finish(with: .failure("Loi tai trang: \(error.localizedDescription)"))
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        AppLog.error("VideoExtractor: WebView didFailProvisionalNavigation: \(error)")
-        finish(with: .failure("Loi tai trang: \(error.localizedDescription)"))
-    }
-
-    private func injectExtractionScript() {
-        guard let webView = self.webView else {
-            AppLog.error("VideoExtractor: injectExtractionScript - webView is nil")
-            finish(with: .failure("WebView not available"))
-            return
-        }
-        AppLog.info("VideoExtractor: Injecting extraction script")
-        let script = extractionScript
-        webView.evaluateJavaScript(script) { result, error in
-            if let error = error {
-                AppLog.error("VideoExtractor: evaluateJavaScript failed: \(error)")
-                self.finish(with: .failure("Loi chay script trich xuat: \(error.localizedDescription)"))
-            } else {
-                AppLog.info("VideoExtractor: Script injected, result: \(String(describing: result))")
-            }
-        }
-    }
-}
-#endif
-    
     /// JavaScript trích xuất video cho các trang phổ biến
     private var extractionScript: String {
         """
@@ -945,11 +733,11 @@ extension VideoExtractor: WKNavigationDelegate {
                 for (var s of scripts) {
                     var content = s.textContent || s.innerText || '';
                     // Look for m3u8 URLs in JS
-                    var m3u8Regex = new RegExp('[\"\\\'](https?:\\/\\/[^\"\\\']+\\.m3u8[^\"\\\']*)[\"\\\']', 'gi');
+                    var m3u8Regex = new RegExp('[\"\\'](https?:\\/\\/[^\"\\']+\\.m3u8[^\"\\']*)[\"\\']', 'gi');
                     var m3u8Matches = content.match(m3u8Regex);
                     if (m3u8Matches) {
                         for (var match of m3u8Matches) {
-                            var url = match.replace(/^[\"\\\']|[\"\\\']$/g, '');
+                            var url = match.replace(/^[\"\\']|[\"\\']$/g, '');
                             debugLog('Found HLS in script: ' + url);
                             sendOnce({
                                 videoURL: url,
@@ -962,11 +750,11 @@ extension VideoExtractor: WKNavigationDelegate {
                     }
                     
                     // Look for mp4 URLs in JS
-                    var mp4Regex = new RegExp('[\"\\\'](https?:\\/\\/[^\"\\\']+\\.mp4[^\"\\\']*)[\"\\\']', 'gi');
+                    var mp4Regex = new RegExp('[\"\\'](https?:\\/\\/[^\"\\']+\\.mp4[^\"\\']*)[\"\\']', 'gi');
                     var mp4Matches = content.match(mp4Regex);
                     if (mp4Matches) {
                         for (var match of mp4Matches) {
-                            var url = match.replace(/^[\"\\\']|[\"\\\']$/g, '');
+                            var url = match.replace(/^[\"\\']|[\"\\']$/g, '');
                             debugLog('Found MP4 in script: ' + url);
                             sendOnce({
                                 videoURL: url,
@@ -1087,3 +875,209 @@ extension VideoExtractor: WKNavigationDelegate {
         """
     }
 }
+
+// MARK: - WKScriptMessageHandler
+extension VideoExtractor: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "videoExtractor",
+              let body = message.body as? [String: Any] else { 
+            AppLog.warning("VideoExtractor: Received unexpected message: \(message.body)")
+            return 
+        }
+
+        // Handle captured headers from fetch/XHR intercept
+        if let capturedHeaders = body["capturedHeaders"] as? [String: String],
+           let videoUrl = body["videoUrl"] as? String {
+            AppLog.info("VideoExtractor: Captured fetch headers for \(videoUrl): \(capturedHeaders)")
+            lastCapturedHeaders = capturedHeaders
+            hasCapturedHeaders = true
+            return
+        }
+
+        // Skip debug messages (they have "debug" key but not "videoURL"/"error" at top level)
+        if body["debug"] != nil && body["videoURL"] == nil && body["error"] == nil {
+            AppLog.info("VideoExtractor: Debug message: \(body["debug"] ?? "")")
+            return
+        }
+
+        AppLog.info("VideoExtractor: Received result message: \(body)")
+
+        if let error = body["error"] as? String {
+            AppLog.error("VideoExtractor: Extraction error: \(error)")
+            finish(with: .failure(error))
+            return
+        }
+
+        guard let videoURLString = body["videoURL"] as? String,
+              let videoURL = URL(string: videoURLString) else {
+            AppLog.error("VideoExtractor: No videoURL in result: \(body)")
+            finish(with: .failure("Khong tim thay video URL trong ket qua"))
+            return
+        }
+
+        let title = body["title"] as? String ?? ""
+        let thumbnail = (body["thumbnail"] as? String).flatMap(URL.init)
+        var duration = body["duration"] as? TimeInterval
+        // Handle NaN from TikTok
+        if let d = duration, d.isNaN {
+            duration = nil
+        }
+        
+        let hlsURLString = body["hlsURL"] as? String
+        let hlsURL = hlsURLString.flatMap(URL.init)
+        
+        // Use HLS URL if available (adaptive quality), fallback to MP4
+        let finalURL = hlsURL ?? videoURL
+        
+        finish(with: ExtractionResult(videoURL: videoURL, hlsURL: hlsURL, title: title, thumbnailURL: thumbnail, duration: duration))
+    }
+}
+
+// MARK: - WKNavigationDelegate
+extension VideoExtractor: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let urlString = navigationAction.request.url?.absoluteString ?? ""
+        let isVideoNav = isVideoNavigation(urlString)
+        AppLog.info("VideoExtractor: decidePolicyFor: \(urlString), isDownloadingVideo: \(isDownloadingVideo), isVideoNav: \(isVideoNav)")
+        
+        // Capture headers when navigating to video files
+        if let request = navigationAction.request as? NSMutableURLRequest,
+           let url = request.url,
+           let ext = url.pathExtension.lowercased().isEmpty ? nil : url.pathExtension.lowercased(),
+           ["mp4", "m3u8", "webm", "mpd", "mkv", "mov"].contains(ext) || url.absoluteString.contains("get_file") || url.absoluteString.contains("mime_type=video") {
+            
+            var headers: [String: String] = [:]
+            if let allHTTPHeaderFields = request.allHTTPHeaderFields {
+                headers = allHTTPHeaderFields
+            }
+            
+            // Add missing critical headers from navigationAction
+            headers["Referer"] = webView.url?.absoluteString ?? ""
+            headers["Origin"] = "\(webView.url?.scheme ?? "https")://\(webView.url?.host ?? "")"
+            
+            // Add Sec-Fetch headers
+            headers["Sec-Fetch-Dest"] = "video"
+            headers["Sec-Fetch-Mode"] = "no-cors"
+            headers["Sec-Fetch-Site"] = "same-origin"
+            headers["Sec-Fetch-User"] = "?1"
+            headers["Upgrade-Insecure-Requests"] = "1"
+            headers["Accept"] = "video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5"
+            headers["Accept-Language"] = "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7"
+            headers["Accept-Encoding"] = "identity;q=1, *;q=0"
+            headers["Range"] = "bytes=0-"
+            
+            if !hasCapturedHeaders {
+                hasCapturedHeaders = true
+                lastCapturedHeaders = headers
+                AppLog.info("VideoExtractor: Captured request headers: \(headers)")
+            }
+            
+            // If we're downloading video in WebView session, cancel navigation and use captured headers for background download
+            if isDownloadingVideo {
+                AppLog.info("VideoExtractor: Canceling video navigation, using captured headers for background download")
+                // Resume the download continuation with captured headers
+                if let cont = pendingDownloadContinuation {
+                    pendingDownloadContinuation = nil
+                    isDownloadingVideo = false
+                    // Store captured headers for background download
+                    AppLog.info("VideoExtractor: Video navigation canceled, captured headers will be used for background download")
+                }
+                decisionHandler(.cancel)
+                return
+            }
+        }
+        
+        // Also cancel if navigating to video URL while downloading (in case isDownloadingVideo was reset)
+        if isDownloadingVideo && isVideoNavigation(urlString) {
+            AppLog.info("VideoExtractor: Canceling navigation to video URL (fallback check)")
+            decisionHandler(.cancel)
+            return
+        }
+        
+        decisionHandler(.allow)
+    }
+    
+    private func isVideoNavigation(_ urlString: String) -> Bool {
+        let lower = urlString.lowercased()
+        // Chỉ detect file video THỰC (có extension hoặc pattern API video TUYỆT ĐỐI),
+        // KHÔNG detect trang web có "/video/" trong path (vd TikTok: .../video/12345 là TRANG HTML).
+        // File video thực: .mp4, .m3u8, .webm, .mpd, .mkv, .mov, get_file, mime_type=video_mp4, video/hls
+        return lower.contains(".mp4") || lower.contains(".m3u8") || lower.contains(".webm") || 
+               lower.contains(".mpd") || lower.contains(".mkv") || lower.contains(".mov") ||
+               lower.contains("get_file") ||
+               lower.contains("mime_type=video_mp4") || lower.contains("mime_type=video_hls") ||
+               lower.contains("video/hls") || lower.contains("video/dash")
+        // LOẠI BỎ fallback "contains video nhưng không phải /video/" - quá rộng, bắt nhầm trang TikTok
+    }
+    
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let urlString = webView.url?.absoluteString ?? "unknown"
+        let isVideoNav = isVideoNavigation(urlString)
+        AppLog.info("VideoExtractor: WebView didFinish navigation for \(urlString), isDownloadingVideo: \(isDownloadingVideo), isVideoNav: \(isVideoNav)")
+        
+        // If we're in video download mode (either flag or URL pattern), don't inject extraction script
+        if isDownloadingVideo || isVideoNav {
+            AppLog.info("VideoExtractor: Video download page loaded, not injecting extraction script")
+            // Navigation was cancelled in decidePolicyFor, headers captured
+            // The background download will use these headers
+            AppLog.info("VideoExtractor: Video download navigation completed/cancelled, headers captured for background download")
+            resetDownloadState()
+            return
+        }
+        
+        // Chen script trich xuat sau khi trang load xong
+        injectExtractionScript()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        AppLog.error("VideoExtractor: WebView didFail navigation: \(error)")
+        finish(with: .failure("Loi tai trang: \(error.localizedDescription)"))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        AppLog.error("VideoExtractor: WebView didFailProvisionalNavigation: \(error)")
+        finish(with: .failure("Loi tai trang: \(error.localizedDescription)"))
+    }
+
+    private func injectExtractionScript() {
+        guard let webView = self.webView else {
+            AppLog.error("VideoExtractor: injectExtractionScript - webView is nil")
+            finish(with: .failure("WebView not available"))
+            return
+        }
+        AppLog.info("VideoExtractor: Injecting extraction script")
+        let script = extractionScript
+        webView.evaluateJavaScript(script) { result, error in
+            if let error = error {
+                AppLog.error("VideoExtractor: evaluateJavaScript failed: \(error)")
+                self.finish(with: .failure("Loi chay script trich xuat: \(error.localizedDescription)"))
+            } else {
+                AppLog.info("VideoExtractor: Script injected, result: \(String(describing: result))")
+            }
+        }
+    }
+}
+#endif
+
+/// Kết quả trích xuất
+struct ExtractionResult {
+    let videoURL: URL
+    let hlsURL: URL?
+    let title: String
+    let thumbnailURL: URL?
+    let duration: TimeInterval?
+
+    static func failure(_ error: String) -> ExtractionResult {
+        ExtractionResult(videoURL: URL(string: "about:blank")!, hlsURL: nil, title: error, thumbnailURL: nil, duration: nil)
+    }
+
+    var isSuccess: Bool {
+        videoURL.scheme != nil && videoURL.host != nil && videoURL.absoluteString != "about:blank"
+    }
+    
+    /// URL ưu tiên: HLS cho adaptive quality, fallback MP4
+    var preferredURL: URL {
+        hlsURL ?? videoURL
+    }
+}
+
