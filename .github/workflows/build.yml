@@ -30,6 +30,10 @@ on:
         description: 'Publish source.json + IPA lên GitHub Releases (chỉ main)'
         type: boolean
         default: false
+      reuse_last_build:
+        description: 'Publish lại bản build gần nhất, KHÔNG build lại (nhanh)'
+        type: boolean
+        default: false
 
 # Ghi source.json + upload release khi publish=true.
 permissions:
@@ -55,6 +59,8 @@ env:
 
 jobs:
   build:
+    # reuse_last_build: bỏ qua build, dùng IPA đã build của lần gần nhất.
+    if: ${{ !inputs.reuse_last_build }}
     runs-on: ${{ vars.BUILD_RUNNER || 'macos-latest' }}
     timeout-minutes: 120
     steps:
@@ -190,8 +196,8 @@ jobs:
 
   # Chỉ chạy khi bấm workflow_dispatch với publish=true trên main.
   publish:
-    needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [build]
+    if: always() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish && (needs.build.result == 'success' || inputs.reuse_last_build)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -203,9 +209,13 @@ jobs:
       - name: Tải IPA đã build
         uses: actions/download-artifact@v4
         with:
-          name: ipa-${{ github.run_number }}
+          # reuse_last_build: tải từ lần chạy gần nhất thành công (không build lại)
+          name: ${{ inputs.reuse_last_build && 'ipa-latest' || format('ipa-{0}', github.run_number) }}
           path: dist
           merge-multiple: true
+          # Khi reuse, tải artifact mới nhất từ workflow thành công gần nhất
+          ${{ inputs.reuse_last_build && 'repository: ${{ github.repository }}' || '' }}
+          ${{ inputs.reuse_last_build && 'github-token: ${{ secrets.GITHUB_TOKEN }}' || '' }}
 
       - name: Publish source + release
         shell: bash
