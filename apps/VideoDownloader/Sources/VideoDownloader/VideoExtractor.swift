@@ -874,8 +874,10 @@ final class VideoExtractor: NSObject, ObservableObject {
         })();
         """
     }
+#endif
 }
 
+#if os(iOS) || os(macOS)
 // MARK: - WKScriptMessageHandler
 extension VideoExtractor: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
