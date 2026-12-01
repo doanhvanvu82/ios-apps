@@ -95,19 +95,19 @@
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive.png",
       "tintColor": "#738CFF",
-      "version": "2.13",
+      "version": "2.14",
       "versionDate": "2026-12-01",
-      "versionDescription": "Build 113",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.13-113.ipa",
-      "size": 1199521,
+      "versionDescription": "Build 114",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.14-114.ipa",
+      "size": 1212657,
       "versions": [
         {
-          "version": "2.13",
-          "buildVersion": "113",
-          "date": "2026-12-01T05:52:09+00:00",
-          "localizedDescription": "Build 113",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.13-113.ipa",
-          "size": 1199521
+          "version": "2.14",
+          "buildVersion": "114",
+          "date": "2026-12-01T06:28:18+00:00",
+          "localizedDescription": "Build 114",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.14-114.ipa",
+          "size": 1212657
         }
       ],
       "appPermissions": {
