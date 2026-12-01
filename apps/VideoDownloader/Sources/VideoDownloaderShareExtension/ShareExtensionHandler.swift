@@ -5,8 +5,8 @@ import UIKit
 import UniformTypeIdentifiers
 import os.log
 
-/// Share Extension: nhận URL từ Share Sheet → mở app chính qua `videodownloader://?url=<encoded>`.
-/// Share extension (com.apple.share-services) bắt buộc lớp chính là UIViewController.
+/// Action extension (com.apple.ui-services, hiện trong danh sách thao tác của share sheet):
+/// nhận URL → mở app chính qua `videodownloader://?url=<encoded>`. Lớp chính phải là UIViewController.
 /// Extension không có API công khai để mở app chứa nó; `completeRequest(returningItems:)` không mở app,
 /// nên tìm `UIApplication` trong responder chain rồi gọi `open`.
 @objc(ShareExtensionHandler)
