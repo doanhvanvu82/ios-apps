@@ -717,14 +717,13 @@ final class VideoExtractor: NSObject, ObservableObject {
             function extractGeneric() {
                 debugLog('Running generic extractor');
 
-                // Cloudflare trả trang challenge thay cho player. Báo riêng để app
-                // mở WebView có giao diện cho người dùng xác minh một lần.
-                var pageText = (document.documentElement && document.documentElement.innerHTML || '').toLowerCase();
+                // Cloudflare: KHÔNG coi script challenge ẩn là chặn. Hầu hết trang
+                // (kể cả hentaiz) chèn /cdn-cgi/challenge-platform vào mọi trang đã
+                // qua xác minh, player vẫn chạy bình thường → quét video như thường.
                 var pageTitle = (document.title || '').toLowerCase();
-                if (pageText.includes('cdn-cgi/challenge-platform') ||
-                    pageText.includes('cf-chl-') ||
-                    pageTitle.includes('just a moment') ||
-                    pageTitle.includes('attention required')) {
+                if (pageTitle.includes('just a moment') ||
+                    pageTitle.includes('attention required') ||
+                    pageTitle.includes('checking your browser')) {
                     sendOnce({ error: 'CLOUDFLARE_CHALLENGE: Trang web yêu cầu xác minh trình duyệt' });
                     return;
                 }
@@ -732,16 +731,14 @@ final class VideoExtractor: NSObject, ObservableObject {
                 // 1. Tim <video> voi src hoac <source> ben trong
                 var videos = document.querySelectorAll('video');
                 for (var v of videos) {
-                    // Check video.src
-                    var isVideoUrl = v.src && (
+                    // Check video.src (bo qua blob: — không tải trực tiếp được)
+                    var isVideoUrl = v.src && v.src.indexOf('blob:') !== 0 && (
                         v.src.includes('.mp4') || 
                         v.src.includes('.m3u8') || 
                         v.src.includes('.mpd') || 
                         v.src.includes('.webm') ||
-                        v.src.includes('blob:') ||
                         v.src.includes('mime_type=video_mp4') ||
-                        v.src.includes('mime_type=video_hls') ||
-                        v.src.includes('video/') && (v.src.includes('tiktok.com') || v.src.includes('facebook.com') || v.src.includes('instagram.com') || v.src.includes('twitter.com') || v.src.includes('x.com'))
+                        v.src.includes('mime_type=video_hls')
                     );
                     if (isVideoUrl) {
                         debugLog('Found video.src: ' + v.src);
@@ -754,10 +751,10 @@ final class VideoExtractor: NSObject, ObservableObject {
                         return;
                     }
 
-                    // Check <source> tags inside video
+                    // Check <source> tags inside video (blob: bỏ qua)
                     var sources = v.querySelectorAll('source');
                     for (var s of sources) {
-                        if (s.src && (s.src.includes('.mp4') || s.src.includes('.m3u8') || s.src.includes('.mpd') || s.src.includes('.webm') || s.src.includes('blob:'))) {
+                        if (s.src && s.src.indexOf('blob:') !== 0 && (s.src.includes('.mp4') || s.src.includes('.m3u8') || s.src.includes('.mpd') || s.src.includes('.webm'))) {
                             debugLog('Found source.src: ' + s.src);
                             sendOnce({
                                 videoURL: s.src,
