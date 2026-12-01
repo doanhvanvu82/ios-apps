@@ -49,6 +49,15 @@ extension View {
         }
     }
     
+    @ViewBuilder
+    func scrollDismissesKeyboardCompat() -> some View {
+        if #available(iOS 16.0, *) {
+            self.scrollDismissesKeyboard(.immediately)
+        } else {
+            self
+        }
+    }
+
     /// Backward-compatible contentTransition for numeric text
     @ViewBuilder
     func numericTextTransitionCompat() -> some View {
@@ -111,8 +120,10 @@ struct ContentView: View {
                         }
                     }
 
-                    // Downloads List
+                    // Downloads List — chạm/cuộn danh sách thì ẩn bàn phím
                     DownloadsListView(downloadManager: downloadManager)
+                        .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
+                        .scrollDismissesKeyboardCompat()
                 }
             }
             .navigationTitle("VideoDownloader")
@@ -169,7 +180,14 @@ struct ContentView: View {
         }
     }
 
+    /// Resign mọi first responder, không chỉ ô nhập: webview trích xuất nằm trong cửa sổ,
+    /// trang web trong đó có thể giữ focus và làm bàn phím hiện.
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private func startDownload() {
+        dismissKeyboard()
         let urlString = inputURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: urlString),
               url.scheme != nil,
