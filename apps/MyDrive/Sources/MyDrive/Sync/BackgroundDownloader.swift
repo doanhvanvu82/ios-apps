@@ -43,6 +43,7 @@ final class BackgroundDownloader: NSObject {
     private let jobsFile: URL
     private let queue = DispatchQueue(label: "vn.vudv.mydrive.bgdownload")
     private var pendingCompletions: [String: () -> Void] = [:]
+    private var persistScheduled = false
 
     private override init() {
         jobsFile = AppPaths.meta.appendingPathComponent("bg-downloads.json")
@@ -122,10 +123,27 @@ final class BackgroundDownloader: NSObject {
         }
     }
 
+    /// Gom ghi tối đa 1 lần/giây: giao/hoàn tất hàng nghìn job mà ghi lại cả file
+    /// mỗi lần là O(n²). Trước lúc app có thể bị treo (giao lô xong, ra nền) gọi `flush()`.
     private func persistLocked() {
+        guard !persistScheduled else { return }
+        persistScheduled = true
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.writeJobsLocked()
+        }
+    }
+
+    private func writeJobsLocked() {
+        persistScheduled = false
         if let data = try? JSONEncoder().encode(Array(jobs.values)) {
             try? data.write(to: jobsFile, options: .atomic)
         }
+    }
+
+    /// Ghi job xuống đĩa ngay. Job không nằm trong file mà iOS vẫn tải xong (app bị
+    /// đóng trước khi ghi) thì file tải về bị bỏ và vòng sau tải lại.
+    func flush() {
+        queue.sync { writeJobsLocked() }
     }
 
     private func jobKey(email: String, taskID: Int) -> String? {
@@ -162,7 +180,8 @@ extension BackgroundDownloader: URLSessionDownloadDelegate {
                   let job = jobs.removeValue(forKey: key) else { return }
             persistLocked()
             guard status == 200 else {
-                AppLog.log("bgdl", "❌ HTTP \(status): \(job.path) part \(job.partIndex)")
+                let hint = status == 401 ? " (token hết hạn khi tới lượt — vòng sync sau giao lại)" : ""
+                AppLog.log("bgdl", "❌ HTTP \(status): \(job.path) part \(job.partIndex)\(hint)")
                 return
             }
             // `location` chỉ sống trong callback → dời ngay vào staging.
@@ -192,9 +211,8 @@ extension BackgroundDownloader: URLSessionDownloadDelegate {
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let id = session.configuration.identifier ?? ""
-        // iOS đánh thức app: ghép file vừa tải xong + giao lô tải kế tiếp TRƯỚC
-        // khi báo "xong". Báo sớm thì iOS đóng băng app ngay → lô sau không
-        // được giao → tải dừng ở 300 file.
+        // iOS đánh thức app: ghép file vừa tải xong + giao lại job lỗi (401…) TRƯỚC
+        // khi báo "xong". Báo sớm thì iOS đóng băng app ngay, không kịp ghép.
         let completion = queue.sync { pendingCompletions.removeValue(forKey: id) }
         guard let completion else { return }
         SyncEngine.syncThenComplete(completion)

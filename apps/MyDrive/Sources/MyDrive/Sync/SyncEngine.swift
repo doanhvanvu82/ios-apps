@@ -83,6 +83,7 @@ final class SyncEngine: ObservableObject {
         // Flush index + journal xuống đĩa ngay trước khi nền (mọi thay đổi pending
         // của coalesce phải chắc chắn nằm trên đĩa).
         IndexStore.shared.saveNow()
+        BackgroundDownloader.shared.flush()
         // Hoàn tất batch đang chạy trong nền (iOS cho ~30 giây).
         if syncTask != nil {
             backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MyDriveSync") { [weak self] in
@@ -677,15 +678,20 @@ final class SyncEngine: ObservableObject {
         guard !toPull.isEmpty else { return }
         AppLog.log("sync", "⬇️ Cần tải về \(toPull.count) file…")
 
-        // Tải NỀN: giao part cho daemon nsurlsessiond (app đóng vẫn tải tiếp),
-        // part xong nằm ở DownloadStaging; đủ part thì ghép vào mirror.
-        // Chỉ giao tới giới hạn: iOS chỉ giữ được vài chục transfer đồng thời,
-        // giao quá nhiều → task bị hủy hàng loạt + nghẽn Wi-Fi (YouTube/TikTok
-        // không load được). Giới hạn 8 task đồng thời cho nền, ưu tiên Wi-Fi.
-        let maxInFlight = 8
+        // Tải NỀN: giao TOÀN BỘ part còn thiếu cho daemon nsurlsessiond (app đóng
+        // vẫn tải tiếp), part xong nằm ở DownloadStaging; đủ part thì ghép vào mirror.
+        // Không giới hạn số job: session chỉ mở 2 kết nối/host + chỉ Wi-Fi nên
+        // không nghẽn mạng, phần còn lại xếp hàng trong daemon. Giới hạn 8 job cũ
+        // khiến mỗi lần mở app chỉ kéo thêm 8 file (lô sau chỉ được giao khi iOS
+        // đánh thức app ở nền — log 30/11: 16 tiếng không lần nào).
+        // Token nằm trong header lúc giao, sống ~1 giờ: làm mới trước để cả lô có
+        // đủ 1 giờ; job tới lượt sau khi token hết hạn → HTTP 401, vòng sau giao lại.
+        for account in accounts.accounts where !account.needsReauth {
+            await accounts.forceRefresh(for: account)
+        }
         var assembled = 0
         var handed = 0
-        outer: for item in toPull {
+        for item in toPull {
             guard !Task.isCancelled else { break }
             guard let parts = item.node.parts, !parts.isEmpty else { continue }
             let fm = FileManager.default
@@ -701,7 +707,6 @@ final class SyncEngine: ObservableObject {
                 continue
             }
             for (part, isStaged) in zip(parts, staged) where !isStaged {
-                guard handed < maxInFlight else { break outer }
                 guard let id = part.driveFileId else { continue }
                 if await BackgroundDownloader.shared.start(
                     email: part.accountEmail, path: item.path, partIndex: part.index,
@@ -711,6 +716,7 @@ final class SyncEngine: ObservableObject {
                 }
             }
         }
+        BackgroundDownloader.shared.flush()
         AppLog.log("sync", "⬇️ Tải nền: giao \(handed) job, ghép \(assembled) file, còn \(toPull.count) chờ")
         await setPhase(.working("Đang tải nền \(handed) file…"))
     }
