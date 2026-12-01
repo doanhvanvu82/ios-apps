@@ -168,15 +168,34 @@ final class VideoExtractor: NSObject, ObservableObject {
             config.userContentController.addUserScript(WKUserScript(source: extractionScript(earlyPass: true), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
             AppLog.info("VideoExtractor: WKWebViewConfiguration created with intercept script")
             
-            self.webView = WKWebView(frame: .zero, configuration: config)
+            // 1×1 gần trong suốt thay vì isHidden: WebKit coi view ẩn / ngoài cửa sổ là không hiển thị
+            // và hoãn tải trang (xem attachToWindow).
+            self.webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
             AppLog.info("VideoExtractor: WKWebView created")
-            self.webView?.isHidden = true
+            self.webView?.alpha = 0.01
+            self.webView?.isUserInteractionEnabled = false
             self.webView?.navigationDelegate = self
             self.isWebViewReady = true
             AppLog.info("VideoExtractor: ensureWebView() completed")
         }
     }
     
+    /// Webview phải nằm trong cửa sổ thì WebKit mới tải trang bình thường; ngoài cửa sổ nó hoãn tải
+    /// (AGENTS.md › WKWebView chưa gắn vào cửa sổ). Cửa sổ vẫn tồn tại khi app ở nền.
+    @MainActor
+    private func attachToWindow(_ webView: WKWebView) {
+        guard webView.window == nil else { return }
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else {
+            AppLog.warning("VideoExtractor: không có cửa sổ để gắn webview")
+            return
+        }
+        window.insertSubview(webView, at: 0)
+        AppLog.info("VideoExtractor: đã gắn webview vào cửa sổ")
+    }
+
     /// Lấy headers đã capture từ WebView
     func getLastRequestHeaders() async -> [String: String] {
         return lastCapturedHeaders
@@ -251,7 +270,9 @@ final class VideoExtractor: NSObject, ObservableObject {
                     self.isExtracting = false
                     self.isExtractingPersisted = false
                     self.clearPersistedExtractionState()
-                    AppLog.error("VideoExtractor: Timeout sau 30s")
+                    // appState 0 = active, 1 = inactive, 2 = background
+                    let appState = await MainActor.run { UIApplication.shared.applicationState.rawValue }
+                    AppLog.error("VideoExtractor: Timeout sau 30s, appState=\(appState)")
                     cont.resume(returning: .failure("Timeout: Khong trich xuat duoc video trong 30s"))
                 }
             }
@@ -264,8 +285,9 @@ final class VideoExtractor: NSObject, ObservableObject {
                     self.finish(with: .failure("WebView not initialized"))
                     return
                 }
+                self.attachToWindow(webView)
                 let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-                AppLog.info("VideoExtractor: Load request \(url.absoluteString)")
+                AppLog.info("VideoExtractor: Load request \(url.absoluteString), appState=\(UIApplication.shared.applicationState.rawValue)")
                 webView.load(request)
                 AppLog.info("VideoExtractor: webView.load() called")
             }
