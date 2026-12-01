@@ -728,6 +728,26 @@ final class VideoExtractor: NSObject, ObservableObject {
                     }
                 }
 
+                // KVS player (kt_player): flashvars con chua event_reporting*.mp4 la beacon tra GIF 1x1,
+                // nen phai lay video_url/video_alt_url* truoc khi quet regex .mp4 trong script.
+                var fv = window.flashvars;
+                if (fv && typeof fv === 'object') {
+                    var kvsKeys = ['video_alt_url3', 'video_alt_url2', 'video_alt_url', 'video_url'];
+                    for (var key of kvsKeys) {
+                        var kvsUrl = fv[key];
+                        if (typeof kvsUrl === 'string' && kvsUrl.indexOf('http') === 0) {
+                            debugLog('Found KVS flashvars.' + key + ': ' + kvsUrl);
+                            sendOnce({
+                                videoURL: kvsUrl,
+                                title: fv.video_title || document.title,
+                                thumbnail: fv.preview_url || '',
+                                duration: null
+                            });
+                            return;
+                        }
+                    }
+                }
+
                 // 2. Tim HLS stream trong scripts (hls.js, video.js, etc.)
                 var scripts = document.querySelectorAll('script');
                 for (var s of scripts) {
