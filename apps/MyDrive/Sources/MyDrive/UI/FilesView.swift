@@ -242,44 +242,15 @@ struct FilesView: View {
                 .disabled(forwardStack.isEmpty || isSelecting || !searchText.isEmpty)
             }
         }
-        ToolbarItem(placement: .topBarLeading) {
-            if searchText.isEmpty {
-                Menu {
-                    ForEach(SortOption.allCases) { opt in
-                        Button {
-                            sortRaw = opt.rawValue
-                        } label: {
-                            if opt.rawValue == sortRaw {
-                                Label(opt.label, systemImage: "checkmark")
-                            } else {
-                                Text(opt.label)
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                }
-            }
-        }
+        // Phải: [+] [⋯]; đang chọn thì chỉ còn nút ✓ (như Files).
         ToolbarItem(placement: .topBarTrailing) {
             if isSelecting {
-                // Như Files: nút checkmark tròn = kết thúc selection.
                 Button {
                     exitSelection()
                 } label: {
                     Image(systemName: "checkmark")
                 }
             } else if searchText.isEmpty {
-                Button {
-                    selectionMode = true
-                    selectedPaths = []
-                } label: {
-                    Text("Chọn")
-                }
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            if !isSelecting && searchText.isEmpty {
                 Menu {
                     Section("Thêm nội dung") {
                         Button { showPHPicker = true } label: { Label("Ảnh/Video…", systemImage: "photo.on.rectangle") }
@@ -295,6 +266,35 @@ struct FilesView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
+                }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            if !isSelecting && searchText.isEmpty {
+                Menu {
+                    Button {
+                        selectionMode = true
+                        selectedPaths = []
+                    } label: {
+                        Label("Chọn", systemImage: "checkmark.circle")
+                    }
+                    Menu {
+                        ForEach(SortOption.allCases) { opt in
+                            Button {
+                                sortRaw = opt.rawValue
+                            } label: {
+                                if opt.rawValue == sortRaw {
+                                    Label(opt.label, systemImage: "checkmark")
+                                } else {
+                                    Text(opt.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Sắp xếp", systemImage: "arrow.up.arrow.down")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
                 }
             }
         }
