@@ -1,100 +1,90 @@
 import Foundation
 
-#if os(iOS) || os(macOS)
-import os.log
-#endif
-
 #if os(iOS)
-import MobileCoreServices
-#if canImport(UniformTypeIdentifiers)
+import UIKit
 import UniformTypeIdentifiers
-#endif
+import os.log
 
-/// Share Extension handler: nhận URL từ Share Sheet → chuyển cho app chính.
-/// Chỉ chạy trong extension process, không truy cập được App Groups (chứng chỉ Ksign không có app group).
-/// Gửi URL cho app chính qua custom URL scheme.
+/// Share Extension: nhận URL từ Share Sheet → mở app chính qua `videodownloader://?url=<encoded>`.
+/// Share extension (com.apple.share-services) bắt buộc lớp chính là UIViewController.
+/// Extension không có API công khai để mở app chứa nó; `completeRequest(returningItems:)` không mở app,
+/// nên tìm `UIApplication` trong responder chain rồi gọi `open`.
 @objc(ShareExtensionHandler)
-final class ShareExtensionHandler: NSObject, NSExtensionRequestHandling {
+final class ShareExtensionHandler: UIViewController {
     private let logger = Logger(subsystem: "vn.vudv.videodownloader", category: "share-extension")
+    private var handled = false
 
-    func beginRequest(with context: NSExtensionContext) {
-        logger.info("ShareExtension: beginRequest called")
-        guard let item = context.inputItems.first as? NSExtensionItem,
-              let attachments = item.attachments else {
-            logger.warning("ShareExtension: No input items or attachments")
-            completeRequest(context)
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !handled else { return }
+        handled = true
+        logger.info("ShareExtension: viewDidAppear")
+        Task { await handleShare() }
+    }
+
+    @MainActor
+    private func handleShare() async {
+        let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
+        let providers = items.flatMap { $0.attachments ?? [] }
+        logger.info("ShareExtension: \(providers.count, privacy: .public) attachment(s)")
+
+        guard let pageURL = await firstURL(in: providers) else {
+            logger.error("ShareExtension: không tìm thấy URL")
+            finish()
+            return
+        }
+        logger.info("ShareExtension: URL \(pageURL.absoluteString, privacy: .public)")
+
+        var components = URLComponents()
+        components.scheme = "videodownloader"
+        components.host = ""
+        components.queryItems = [URLQueryItem(name: "url", value: pageURL.absoluteString)]
+        guard let appURL = components.url else {
+            finish()
             return
         }
 
-        logger.info("ShareExtension: Found \(attachments.count) attachments")
-
-        var foundURL: URL?
-
-        // Duyệt qua các attachment tìm URL
-        let group = DispatchGroup()
-        for (index, provider) in attachments.enumerated() {
-            group.enter()
-            logger.info("ShareExtension: Attachment \(index) - UTIs: \(provider.registeredTypeIdentifiers)")
-            // Ưu tiên public.url
-            if provider.hasItemConformingToTypeIdentifier("public.url") {
-                provider.loadItem(forTypeIdentifier: "public.url", options: nil) { item, error in
-                    if let error = error {
-                        self.logger.error("ShareExtension: Error loading URL: \(error)")
-                    }
-                    if let url = item as? URL {
-                        self.logger.info("ShareExtension: Found URL: \(url.absoluteString)")
-                        foundURL = url
-                    }
-                    group.leave()
-                }
-            }
-            // Fallback: public.text (user copy text chứa URL)
-            else if provider.hasItemConformingToTypeIdentifier("public.text") {
-                provider.loadItem(forTypeIdentifier: "public.text", options: nil) { item, error in
-                    if let error = error {
-                        self.logger.error("ShareExtension: Error loading text: \(error)")
-                    }
-                    if let text = item as? String,
-                       let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                       url.scheme != nil, url.host != nil {
-                        self.logger.info("ShareExtension: Found URL from text: \(url.absoluteString)")
-                        foundURL = url
-                    }
-                    group.leave()
-                }
-            } else {
-                self.logger.info("ShareExtension: Attachment \(index) - no supported UTI")
-                group.leave()
-            }
-        }
-
-        group.notify(queue: .main) {
-            if let url = foundURL {
-                self.logger.info("ShareExtension: Sending URL to main app: \(url.absoluteString)")
-                // Mở app chính qua custom URL scheme: videodownloader://?url=<encoded>
-                let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                if let schemeURL = URL(string: "videodownloader://?url=\(encoded)") {
-                    let responseItem = NSExtensionItem()
-                    responseItem.userInfo = ["url": schemeURL]
-                    responseItem.attachments = [NSItemProvider(object: schemeURL as NSURL)]
-                    context.completeRequest(returningItems: [responseItem], completionHandler: nil)
-                } else {
-                    self.completeRequest(context)
-                }
-            } else {
-                self.logger.warning("ShareExtension: No URL found in any attachment")
-                self.completeRequest(context)
-            }
-        }
+        let opened = await openContainingApp(appURL)
+        logger.info("ShareExtension: mở app chính \(opened ? "OK" : "THẤT BẠI", privacy: .public)")
+        finish()
     }
 
-    private func completeRequest(_ context: NSExtensionContext) {
-        context.completeRequest(returningItems: [], completionHandler: nil)
+    private func firstURL(in providers: [NSItemProvider]) async -> URL? {
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            if let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL,
+               url.scheme?.hasPrefix("http") == true {
+                return url
+            }
+        }
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+            guard let text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String else { continue }
+            let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+            let range = NSRange(text.startIndex..., in: text)
+            if let url = detector?.firstMatch(in: text, range: range)?.url, url.scheme?.hasPrefix("http") == true {
+                return url
+            }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func openContainingApp(_ url: URL) async -> Bool {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let application = current as? UIApplication {
+                return await application.open(url)
+            }
+            responder = current.next
+        }
+        logger.error("ShareExtension: không thấy UIApplication trong responder chain")
+        return false
+    }
+
+    private func finish() {
+        extensionContext?.completeRequest(returningItems: [], completionHandler: nil)
     }
 }
 #else
-// Stub for non-iOS builds (Linux) - no @objc since ObjC interop disabled on Linux
-final class ShareExtensionHandler: NSObject {
-    // Empty implementation for Linux build
-}
+// Linux stub: ObjC interop tắt trên Linux
+final class ShareExtensionHandler {}
 #endif

@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>VideoDownloader</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.85</string>
+	<string>1.86</string>
 	<key>CFBundleVersion</key>
-	<string>85</string>
+	<string>86</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionActivationRule</key>
