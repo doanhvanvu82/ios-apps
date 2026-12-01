@@ -165,6 +165,7 @@ final class VideoExtractor: NSObject, ObservableObject {
             
             let userScript = WKUserScript(source: interceptScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
             config.userContentController.addUserScript(userScript)
+            config.userContentController.addUserScript(WKUserScript(source: extractionScript(earlyPass: true), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
             AppLog.info("VideoExtractor: WKWebViewConfiguration created with intercept script")
             
             self.webView = WKWebView(frame: .zero, configuration: config)
@@ -427,9 +428,12 @@ final class VideoExtractor: NSObject, ObservableObject {
     }
 
     /// JavaScript trích xuất video cho các trang phổ biến
-    private var extractionScript: String {
+    /// earlyPass: chạy lúc DOMContentLoaded (trang nhiều quảng cáo có thể mất >30s mới didFinish);
+    /// lượt này chỉ báo khi tìm thấy video, lỗi để lượt sau didFinish quyết định.
+    private func extractionScript(earlyPass: Bool) -> String {
         """
         (function() {
+            var earlyPass = \(earlyPass);
             // Gui ket qua ve app qua message handler
             function sendResult(data) {
                 try {
@@ -447,6 +451,10 @@ final class VideoExtractor: NSObject, ObservableObject {
             // Da gui ket qua chua (tranh gui trung)
             var hasSentResult = false;
             function sendOnce(data) {
+                if (earlyPass && data.error) {
+                    debugLog('Early pass bo qua loi: ' + data.error);
+                    return;
+                }
                 if (!hasSentResult) {
                     hasSentResult = true;
                     debugLog('sendOnce: ' + JSON.stringify(data));
@@ -1094,7 +1102,7 @@ extension VideoExtractor: WKNavigationDelegate {
             return
         }
         AppLog.info("VideoExtractor: Injecting extraction script")
-        let script = extractionScript
+        let script = extractionScript(earlyPass: false)
         webView.evaluateJavaScript(script) { result, error in
             if let error = error {
                 AppLog.error("VideoExtractor: evaluateJavaScript failed: \(error)")
