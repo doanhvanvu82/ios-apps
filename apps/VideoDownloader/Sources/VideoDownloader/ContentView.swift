@@ -86,12 +86,18 @@ extension View {
     }
 }
 
+private struct VerificationRequest: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
 struct ContentView: View {
     @StateObject private var downloadManager = DownloadManager.shared
     @State private var inputURL = ""
     @State private var showURLImport = false
     @State private var showVersion = false
     @State private var showLog = false
+    @State private var verificationRequest: VerificationRequest?
     @Environment(\.scenePhase) private var scenePhase
     
     private var appVersion: String {
@@ -171,13 +177,26 @@ struct ContentView: View {
             .sheet(isPresented: $showLog) {
                 LogView(downloadManager: downloadManager)
             }
+            .sheet(item: $verificationRequest, onDismiss: {
+                // Đóng sheet mà không bấm "thử lại" → bỏ item đang chờ xác minh
+                if downloadManager.pendingVerificationURL != nil {
+                    downloadManager.cancelVerification()
+                }
+            }) { request in
+                BrowserVerificationSheet(url: request.url) {
+                    downloadManager.retryAfterVerification()
+                }
+            }
             .onChange(of: scenePhase) { phase in
                 // Quay lại app → quét lại đĩa (file có thể bị xoá ở ngoài / Files app)
                 if phase == .active {
                     downloadManager.refreshDownloadedFiles()
                 }
             }
-        }
+            .onChange(of: downloadManager.pendingVerificationURL) { url in
+                // Có trang cần xác minh → mở browser ngay để người dùng qua challenge
+                verificationRequest = url.map(VerificationRequest.init(url:))
+            }        }
     }
 
     /// Resign mọi first responder, không chỉ ô nhập: webview trích xuất nằm trong cửa sổ,
@@ -607,6 +626,9 @@ struct ActiveDownloadRow: View {
     }
 
     private var displaySubtitle: String {
+        if download.isWaitingVerification {
+            return "Cần mở trang để xác minh Cloudflare"
+        }
         switch download.status {
         case .pending:
             return "Đang chờ..."
@@ -622,6 +644,7 @@ struct ActiveDownloadRow: View {
     }
 
     private var backgroundColorForStatus: Color {
+        if download.isWaitingVerification { return Color.orange.opacity(0.15) }
         switch download.status {
         case .pending: return Color.orange.opacity(0.15)
         case .extracting: return Color.purple.opacity(0.15)
@@ -632,6 +655,7 @@ struct ActiveDownloadRow: View {
     }
 
     private var iconColorForStatus: Color {
+        if download.isWaitingVerification { return .orange }
         switch download.status {
         case .pending: return .orange
         case .extracting: return .purple
@@ -643,6 +667,9 @@ struct ActiveDownloadRow: View {
 
     @ViewBuilder
     private var statusIcon: some View {
+        if download.isWaitingVerification {
+            Image(systemName: "hand.raised.fill")
+        } else {
         switch download.status {
         case .pending:
             Image(systemName: "clock.fill")
@@ -656,6 +683,7 @@ struct ActiveDownloadRow: View {
             Image(systemName: "checkmark.circle.fill")
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
+        }
         }
     }
 

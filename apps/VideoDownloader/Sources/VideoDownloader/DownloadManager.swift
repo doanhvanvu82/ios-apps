@@ -69,6 +69,8 @@ final class DownloadItem: Identifiable, ObservableObject {
     @Published var downloadedBytes: Int64 = 0
     @Published var thumbnailURL: URL?
     @Published var duration: TimeInterval?
+    /// Đang chờ người dùng vượt Cloudflare trong WebView có giao diện
+    @Published var isWaitingVerification = false
 
     private var cookies: [HTTPCookie] = []
     private var capturedHeaders: [String: String] = [:]
@@ -209,6 +211,8 @@ final class DownloadManager: ObservableObject {
     @Published private(set) var errors: [DownloadError] = []
     /// Banner lỗi gần nhất dưới ô nhập link
     @Published var lastErrorBanner: String?
+    /// Trang cần người dùng xác minh (Cloudflare) — ContentView mở sheet browser
+    @Published var pendingVerificationURL: URL?
 
     private var cancellables = Set<AnyCancellable>()
     private let legacyStateKey = "VideoDownloader.downloads"
@@ -337,6 +341,17 @@ final class DownloadManager: ObservableObject {
 
         if !result.isSuccess {
             let message = result.title.isEmpty ? "Không trích xuất được video" : result.title
+            if message.hasPrefix("CLOUDFLARE_CHALLENGE") {
+                // Giữ item (không đánh failed) để người dùng xác minh xong thì tải tiếp
+                AppLog.warning("DownloadManager: Cloudflare challenge tại \(url.absoluteString) — chờ xác minh")
+                await MainActor.run {
+                    item.isWaitingVerification = true
+                    item.activity.setTitle("Cần xác minh trình duyệt")
+                    lastErrorBanner = nil
+                    pendingVerificationURL = url
+                }
+                return
+            }
             await MainActor.run { item.status = .failed(message) }
             return
         }
@@ -370,6 +385,9 @@ final class DownloadManager: ObservableObject {
     func cancelDownload(id: UUID) {
         guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
         let item = downloads[index]
+        if item.isWaitingVerification, pendingVerificationURL == item.originalURL {
+            pendingVerificationURL = nil
+        }
         item.cancel()
         item.activity.finish(success: false)
         downloads.remove(at: index)
@@ -404,5 +422,29 @@ final class DownloadManager: ObservableObject {
     func clearErrors() {
         errors.removeAll()
         lastErrorBanner = nil
+    }
+
+    /// Người dùng đã xác minh xong trong WebView có giao diện → thử lại
+    func retryAfterVerification() {
+        guard let url = pendingVerificationURL else { return }
+        pendingVerificationURL = nil
+        AppLog.info("DownloadManager: thử lại sau xác minh \(url.absoluteString)")
+        // Bỏ item đang chờ: addDownloadWithExtraction chặn URL trùng trong `downloads`
+        for item in downloads where item.originalURL == url && item.isWaitingVerification {
+            item.activity.finish(success: false)
+        }
+        downloads.removeAll { $0.originalURL == url && $0.isWaitingVerification }
+        Task { await addDownloadWithExtraction(url: url) }
+    }
+
+    /// Người dùng bỏ qua xác minh
+    func cancelVerification() {
+        guard let url = pendingVerificationURL else { return }
+        pendingVerificationURL = nil
+        for item in downloads where item.originalURL == url && item.isWaitingVerification {
+            item.activity.finish(success: false)
+            recordError("Đã bỏ qua xác minh trang", source: url.absoluteString)
+        }
+        downloads.removeAll { $0.originalURL == url && $0.isWaitingVerification }
     }
 }

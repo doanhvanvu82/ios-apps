@@ -717,6 +717,18 @@ final class VideoExtractor: NSObject, ObservableObject {
             function extractGeneric() {
                 debugLog('Running generic extractor');
 
+                // Cloudflare trả trang challenge thay cho player. Báo riêng để app
+                // mở WebView có giao diện cho người dùng xác minh một lần.
+                var pageText = (document.documentElement && document.documentElement.innerHTML || '').toLowerCase();
+                var pageTitle = (document.title || '').toLowerCase();
+                if (pageText.includes('cdn-cgi/challenge-platform') ||
+                    pageText.includes('cf-chl-') ||
+                    pageTitle.includes('just a moment') ||
+                    pageTitle.includes('attention required')) {
+                    sendOnce({ error: 'CLOUDFLARE_CHALLENGE: Trang web yêu cầu xác minh trình duyệt' });
+                    return;
+                }
+
                 // 1. Tim <video> voi src hoac <source> ben trong
                 var videos = document.querySelectorAll('video');
                 for (var v of videos) {
