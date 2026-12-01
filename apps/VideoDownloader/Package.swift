@@ -13,10 +13,6 @@ let package = Package(
             name: "VideoDownloader",
             targets: ["VideoDownloader"]
         ),
-        .library(
-            name: "VideoDownloaderShareExtension",
-            targets: ["VideoDownloaderShareExtension"]
-        ),
     ],
     dependencies: [],
     targets: [
@@ -24,13 +20,6 @@ let package = Package(
             name: "VideoDownloader",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
-            ]
-        ),
-        .target(
-            name: "VideoDownloaderShareExtension",
-            swiftSettings: [.swiftLanguageMode(.v5)],
-            linkerSettings: [
-                .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_OBJC_CLASS_$_ShareExtensionHandler"]),
             ]
         ),
     ]

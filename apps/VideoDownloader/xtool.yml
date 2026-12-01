@@ -2,6 +2,3 @@ version: 1
 bundleID: vn.vudv.videodownloader
 infoPath: Info.plist
 product: VideoDownloader
-extensions:
-  - product: VideoDownloaderShareExtension
-    infoPath: ShareExtension-Info.plist
