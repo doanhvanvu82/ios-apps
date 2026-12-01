@@ -73,9 +73,12 @@ final class DownloadItem: Identifiable, ObservableObject {
     private var cookies: [HTTPCookie] = []
     private var capturedHeaders: [String: String] = [:]
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    /// Khung tiến trình hệ thống (iOS 26+)
+    let activity: DownloadActivity
 
     init(url: URL) {
         self.originalURL = url
+        self.activity = DownloadActivity(itemID: id)
     }
 
     func setCookies(_ cookies: [HTTPCookie]) {
@@ -109,6 +112,7 @@ final class DownloadItem: Identifiable, ObservableObject {
     }
 
     func cancel() {
+        BackgroundDownloader.shared.cancel(itemID: id)
         cleanupBackgroundTask()
     }
 
@@ -117,6 +121,7 @@ final class DownloadItem: Identifiable, ObservableObject {
             self.progress = progress
             self.downloadedBytes = downloaded
             self.fileSize = total
+            self.activity.update(downloaded: downloaded, total: total)
         }
     }
 
@@ -305,6 +310,9 @@ final class DownloadManager: ObservableObject {
 
         await MainActor.run {
             downloads.insert(item, at: 0)
+            // Submit ngay lúc bấm tải (app còn foreground) để thoát app vẫn trích xuất + tải tiếp
+            item.activity.onExpire = { [weak self] in self?.cancelDownload(id: item.id) }
+            item.activity.begin(subtitle: url.host ?? url.absoluteString)
         }
 
         await MainActor.run { item.status = .extracting }
@@ -322,6 +330,7 @@ final class DownloadManager: ObservableObject {
             item.title = result.title
             item.thumbnailURL = result.thumbnailURL
             item.duration = result.duration
+            item.activity.setTitle(result.title)
         }
 
         let cookies = await VideoExtractor.shared.getCookies(for: result.videoURL)
@@ -346,6 +355,7 @@ final class DownloadManager: ObservableObject {
         guard let index = downloads.firstIndex(where: { $0.id == id }) else { return }
         let item = downloads[index]
         item.cancel()
+        item.activity.finish(success: false)
         downloads.remove(at: index)
         AppLog.info("DownloadManager: huỷ tải \(item.originalURL.absoluteString)")
     }
@@ -353,6 +363,7 @@ final class DownloadManager: ObservableObject {
     // MARK: - Kết thúc item
 
     private func finishActive(_ item: DownloadItem, error: String?) {
+        item.activity.finish(success: error == nil)
         if let error {
             AppLog.error("DownloadManager: tải thất bại \(item.originalURL.absoluteString) — \(error)")
             recordError(error, source: item.originalURL.absoluteString)

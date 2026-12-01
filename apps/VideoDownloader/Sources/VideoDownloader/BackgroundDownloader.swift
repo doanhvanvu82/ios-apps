@@ -78,28 +78,51 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
             }
         }
         
+        // taskDescription = id item: background session sống qua lần app bị đóng, task vẫn mang id này
         let task = session.downloadTask(with: request)
-        activeDownloads[task.taskDescription ?? task.originalRequest?.url?.absoluteString ?? UUID().uuidString] = item
+        task.taskDescription = item.id.uuidString
+        activeDownloads[item.id.uuidString] = item
         task.resume()
+    }
+
+    func cancel(itemID: UUID) {
+        let key = itemID.uuidString
+        removeItem(key)
+        session.getAllTasks { tasks in
+            tasks.filter { $0.taskDescription == key }.forEach { $0.cancel() }
+        }
     }
 
     func handleEvents(identifier: String, completion: @escaping () -> Void) {
         completionHandlers[identifier] = completion
     }
 
+    private func item(for key: String) -> DownloadItem? {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        return activeDownloads[key]
+    }
+
+    @discardableResult
+    private func removeItem(_ key: String) -> DownloadItem? {
+        sessionLock.lock()
+        defer { sessionLock.unlock() }
+        return activeDownloads.removeValue(forKey: key)
+    }
+
     // MARK: - URLSessionDownloadDelegate
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        let key = downloadTask.taskDescription ?? downloadTask.originalRequest?.url?.absoluteString ?? ""
-        guard let item = activeDownloads[key] else { return }
+        guard let item = self.item(for: downloadTask.taskDescription ?? "") else { return }
 
         let progress = totalBytesExpectedToWrite > 0 ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
         item.updateProgress(progress, downloaded: totalBytesWritten, total: totalBytesExpectedToWrite)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let key = downloadTask.taskDescription ?? downloadTask.originalRequest?.url?.absoluteString ?? ""
-        guard let item = activeDownloads[key] else { return }
+        let key = downloadTask.taskDescription ?? ""
+        // nil = task của phiên trước: app bị đóng lúc đang tải, iOS mở lại app khi tải xong → vẫn lưu file
+        let item = self.item(for: key)
 
         let response = downloadTask.response as? HTTPURLResponse
         let mime = (response?.mimeType ?? "").lowercased()
@@ -116,8 +139,8 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
 
         if looksHTML || tooSmall || status >= 400 {
             AppLog.error("BackgroundDownloader: Không phải video (mime=\(mime), status=\(status), size=\(size), expected=\(expected)) — bỏ file")
-            activeDownloads.removeValue(forKey: key)
-            item.fail(error: NSError(
+            removeItem(key)
+            item?.fail(error: NSError(
                 domain: "VideoDownloader",
                 code: -1,
                 userInfo: [NSLocalizedDescriptionKey:
@@ -156,16 +179,38 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
 
         try? fileManager.removeItem(at: destinationURL)
 
+        removeItem(key)
         do {
             try fileManager.moveItem(at: location, to: destinationURL)
             AppLog.info("BackgroundDownloader: Saved file to \(destinationURL.path) (\(size) bytes)")
-            item.complete(fileURL: destinationURL)
+            if let item {
+                item.complete(fileURL: destinationURL)
+            } else {
+                AppLog.info("BackgroundDownloader: file của lượt tải phiên trước (app đã bị đóng) → đã lưu")
+                DispatchQueue.main.async { DownloadManager.shared.refreshDownloadedFiles() }
+            }
         } catch {
             AppLog.error("BackgroundDownloader: Failed to move file: \(error)")
-            item.fail(error: error)
+            item?.fail(error: error)
         }
-        
-        activeDownloads.removeValue(forKey: key)
+    }
+
+    /// Lỗi mạng / huỷ. Thành công đã xử lý trong didFinishDownloadingTo (error == nil).
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error else { return }
+        let item = removeItem(task.taskDescription ?? "")
+        if (error as? URLError)?.code == .cancelled { return }
+        AppLog.error("BackgroundDownloader: tải lỗi \(task.originalRequest?.url?.absoluteString ?? "?") — \(error)")
+        item?.fail(error: error)
+    }
+
+    /// iOS mở app để giao sự kiện của background session: xử lý xong phải gọi completion handler
+    /// đã nhận ở AppDelegate, không thì iOS coi app treo và bớt lần đánh thức sau.
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        guard let identifier = session.configuration.identifier else { return }
+        DispatchQueue.main.async {
+            self.completionHandlers.removeValue(forKey: identifier)?()
+        }
     }
 }
 #else
@@ -180,6 +225,8 @@ final class BackgroundDownloader: NSObject {
     func startDownload(for item: DownloadItem) {
         // No-op on Linux
     }
+
+    func cancel(itemID: UUID) {}
     
     func handleEvents(identifier: String, completion: @escaping () -> Void) {
         completion()
