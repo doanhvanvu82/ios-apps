@@ -317,6 +317,22 @@ final class DownloadManager: ObservableObject {
 
         await MainActor.run { item.status = .extracting }
         AppLog.info("DownloadManager: Starting extraction... \(url.absoluteString)")
+
+        // HTML trước (chạy được ở nền, ~1s). Không dùng cookie/header của WebView ở nhánh này:
+        // đó là dữ liệu của lần trích xuất WebView trước, có thể của trang khác.
+        if let found = await HTMLVideoExtractor.fetch(pageURL: url) {
+            AppLog.info("DownloadManager: lấy link từ HTML (không cần WebView): \(found.videoURL.absoluteString)")
+            let title = found.title ?? url.host ?? ""
+            await MainActor.run {
+                item.videoURL = found.videoURL
+                item.title = title
+                item.thumbnailURL = found.thumbnail
+                item.activity.setTitle(title)
+                item.start()
+            }
+            return
+        }
+
         let result = await VideoExtractor.shared.extract(from: url)
 
         if !result.isSuccess {
