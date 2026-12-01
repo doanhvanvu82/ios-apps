@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -214,6 +215,7 @@ final class SyncEngine: ObservableObject {
 
         // 1) KHÔI PHỤC: nếu index rỗng local nhưng Drive có index (cài lại) → nạp.
         await restoreIndexIfNeeded(rootIDs: rootIDs)
+        await removeMisindexedIndexFile(rootIDs: rootIDs)
 
         // 1.5) TỰ LÀNH: file đã đăng ký trong index nhưng part chưa upload xong
         //      (op upload mất do crash/migration/bug cũ) → xếp lại hàng đợi.
@@ -903,7 +905,22 @@ final class SyncEngine: ObservableObject {
         }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
+        // sortedKeys: cùng nội dung → cùng byte → so hash được (Dictionary không giữ thứ tự key).
+        enc.outputFormatting = .sortedKeys
         guard let data = try? enc.encode(IndexPayload(nodes: snapshot.nodes, rev: snapshot.rev)) else { return }
+
+        // Index không đổi từ lần đẩy thành công gần nhất → bỏ qua (trước đây mỗi vòng sync
+        // đẩy lại 1,1 MB × 3 account). Vẫn đẩy lại mỗi 24 giờ phòng bản trên Drive bị xoá ngoài app.
+        // Gồm cả danh sách account: thêm account mới thì phải đẩy ngay cho account đó.
+        let accountList = Data(rootIDs.keys.sorted().joined(separator: ",").utf8)
+        let hash = SHA256.hash(data: data + accountList).map { String(format: "%02x", $0) }.joined()
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: Self.pushedIndexHashKey) == hash,
+           let pushedAt = defaults.object(forKey: Self.pushedIndexAtKey) as? Date,
+           Date().timeIntervalSince(pushedAt) < 24 * 3600 {
+            AppLog.log("sync", "📤 index.json không đổi — bỏ qua mirror")
+            return
+        }
 
         var pushed = 0
         for (email, _) in rootIDs {
@@ -937,7 +954,40 @@ final class SyncEngine: ObservableObject {
             }
         }
         AppLog.log("sync", "📤 Mirror index.json (\(snapshot.nodes.count) node, rev \(snapshot.rev), \(ByteFmt.string(Int64(data.count)))) → \(pushed)/\(rootIDs.count) account")
+        // Chỉ ghi nhớ khi đủ mọi account: thiếu account nào thì vòng sau đẩy lại.
+        if pushed == rootIDs.count {
+            defaults.set(hash, forKey: Self.pushedIndexHashKey)
+            defaults.set(Date(), forKey: Self.pushedIndexAtKey)
+        }
     }
+
+    /// Bản cũ của rebuildIndexFromDrive nhận nhầm index.json trên Drive thành file người dùng
+    /// ở gốc → hiện trong app như file thường (và xoá nó trong app sẽ xoá bản sao index trên Drive).
+    /// Gỡ node + bản tải về; chỉ gỡ khi mọi part đúng là file index.json của app, không đụng Drive.
+    private func removeMisindexedIndexFile(rootIDs: [String: String]) async {
+        let path = IndexStore.indexFileName
+        guard let node = index.node(at: path), !node.isDirectory else { return }
+        let partIDs = Set((node.parts ?? []).compactMap(\.driveFileId))
+        guard !partIDs.isEmpty else { return }
+        var indexFileIDs = Set<String>()
+        for (email, rootID) in rootIDs {
+            guard let client = accounts.client(for: email),
+                  let file = try? await client.find(named: IndexStore.indexFileName, in: rootID) else { continue }
+            indexFileIDs.insert(file.id)
+        }
+        guard partIDs.isSubset(of: indexFileIDs) else { return }
+        index.remove(path: path)
+        let fm = FileManager.default
+        try? fm.removeItem(at: store.url(for: [path]))
+        for part in node.parts ?? [] {
+            try? fm.removeItem(at: DownloadStaging.url(path: path, partIndex: part.index))
+        }
+        store.notifyChanged()
+        AppLog.log("sync", "🧹 Gỡ index.json bị nhận nhầm là file người dùng (bản trên Drive giữ nguyên)")
+    }
+
+    private static let pushedIndexHashKey = "mydrive.index.pushedHash"
+    private static let pushedIndexAtKey = "mydrive.index.pushedAt"
 
     // MARK: - Khôi phục index sau cài lại
 
@@ -1009,6 +1059,10 @@ final class SyncEngine: ObservableObject {
                 for (relPath, f) in children {
                     guard !f.isFolder else { continue }
                     let props = f.appProperties ?? [:]
+                    // Bản sao index.json của chính app (mirrorIndex) không phải file người dùng:
+                    // nhận vào thì 3 account thành 3 "part" cùng index 0 → tải về file hỏng.
+                    if props[IndexStore.indexMarkerKey] == IndexStore.indexMarkerValue
+                        || (relPath.isEmpty && f.name == IndexStore.indexFileName) { continue }
                     let partIndex = Int(props["mydPartIndex"] ?? "0") ?? 0
                     // Gỡ đuôi part nếu có — còn lại là tên file logic gốc.
                     let suffix = ".myd-part-\(String(format: "%04d", partIndex))"
