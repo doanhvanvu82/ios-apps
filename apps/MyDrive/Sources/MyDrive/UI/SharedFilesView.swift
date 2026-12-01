@@ -100,7 +100,7 @@ struct SharedFilesView: View {
         } message: {
             Text("Xóa khỏi Shared — không liên quan Drive (mục chưa từng đồng bộ).")
         }
-        .sheet(isPresented: Binding(
+        .fullScreenCover(isPresented: Binding(
             get: { previewURL != nil },
             set: { if !$0 { previewURL = nil } }
         )) {

@@ -189,7 +189,9 @@ struct FilesView: View {
                     ShareSheet(items: urls)
                 }
             }
-            .sheet(isPresented: Binding(get: { previewURL != nil }, set: { if !$0 { previewURL = nil } })) {
+            // fullScreenCover: .sheet luôn là thẻ chừa khoảng trên, modalPresentationStyle
+            // đặt trong QuickLookView không có tác dụng vì SwiftUI tự present.
+            .fullScreenCover(isPresented: Binding(get: { previewURL != nil }, set: { if !$0 { previewURL = nil } })) {
                 if let url = previewURL {
                     QuickLookView(
                         urls: previewURLs,

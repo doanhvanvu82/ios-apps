@@ -7,8 +7,8 @@ import UniformTypeIdentifiers
 /// QuickLook preview (ảnh/video/pdf/text…).
 /// - Nhiều file → QL tự cho vuốt trái/phải chuyển giữa các file (như app Files).
 /// - QLPreviewController CHỈ tự thêm nút Done khi chính nó được present modal;
-///   nhúng vào .sheet (kể cả qua UINavigationController) thì KHÔNG → tự thêm
-///   nút "Xong" vào navigation bar, bấm gọi onDone để đóng sheet.
+///   nhúng vào SwiftUI (.fullScreenCover, qua UINavigationController) thì KHÔNG →
+///   tự thêm nút đóng vào navigation bar, bấm gọi onDone.
 /// - QL không có API chọn item ban đầu → xoay mảng để file đang bấm đứng đầu
 ///   (vuốt phải = file kế tiếp trong danh sách, như Files).
 struct QuickLookView: UIViewControllerRepresentable {
@@ -37,7 +37,6 @@ struct QuickLookView: UIViewControllerRepresentable {
             action: #selector(Coordinator.doneTapped)
         )
         let nav = UINavigationController(rootViewController: vc)
-        nav.modalPresentationStyle = .fullScreen
         // Như Files: chạm 1 lần ẩn/hiện toàn bộ chrome (X, List, status bar).
         nav.hidesBarsOnTap = true
         // Di chuyển nút List của QL sang BÊN PHẢI (mặc định QL đặt cạnh X bên trái).
