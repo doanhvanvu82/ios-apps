@@ -635,6 +635,10 @@ struct ActiveDownloadRow: View {
         case .extracting:
             return "Đang phân tích link..."
         case .downloading:
+            // HLS không biết tổng dung lượng trước: chỉ hiện phần đã tải
+            if download.fileSize == download.downloadedBytes || download.fileSize == 0 {
+                return "\(Int(download.progress * 100))% • \(formatBytes(download.downloadedBytes))"
+            }
             return "\(Int(download.progress * 100))% • \(formatBytes(download.downloadedBytes))/\(formatBytes(download.fileSize))"
         case .completed:
             return "Hoàn tất"

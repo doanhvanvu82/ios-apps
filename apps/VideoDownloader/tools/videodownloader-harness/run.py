@@ -75,14 +75,14 @@ def get_extraction_script(url: str) -> dict:
 def run_extraction(url: str, output_dir: Path, wait_time: int = 30):
     """Run extraction using Playwright WebKit (sync version)."""
     
-    # Get extraction script from harness
+    # Get extraction script from harness (đọc thẳng Media/extraction.js của app)
     harness_data = get_extraction_script(url)
     script = harness_data["script"]
+    early_script = harness_data["earlyScript"]
     wait_for = harness_data.get("waitFor", ["videoExtractor"])
     timeout = harness_data.get("timeout", 30000)
     
     print(f"🎯 Testing: {url}")
-    print(f"   Extractor: {harness_data['extractor']}")
     print(f"   Script: {len(script)} chars")
     
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -91,10 +91,21 @@ def run_extraction(url: str, output_dir: Path, wait_time: int = 30):
     network_logs = []
     extraction_result = None
     extraction_done = False
+    frame_candidates = []
     
     def handle_message(data):
         nonlocal extraction_result, extraction_done
         try:
+            if isinstance(data, dict) and "candidate" in data:
+                frame_candidates.append(data["candidate"])
+                return
+            # Như app: message debug (không có videoURL/error) chỉ ghi log, không kết thúc
+            if isinstance(data, dict) and "debug" in data and "videoURL" not in data and "error" not in data:
+                console_logs.append({"type": "debug", "text": str(data["debug"]), "timestamp": time.time()})
+                return
+            # Như app: frame chính không thấy nhưng frame con đã báo → dùng ứng viên đầu tiên
+            if isinstance(data, dict) and "error" in data and frame_candidates and not str(data["error"]).startswith("CLOUDFLARE"):
+                data = {**data, "frameCandidates": frame_candidates}
             extraction_result = data
             extraction_done = True
         except Exception as e:
@@ -164,95 +175,9 @@ def run_extraction(url: str, output_dir: Path, wait_time: int = 30):
         # Expose function for page to send results back (replaces webkit.messageHandlers)
         page.expose_function("sendExtractionResult", handle_message)
         
-        # Inject interception script FIRST (at document start)
-        intercept_script = """
-        (function() {
-            console.log('[INTERCEPT] Script loaded at document start');
-            var originalFetch = window.fetch;
-            window.fetch = function(url, options) {
-                var urlStr = typeof url === 'string' ? url : (url && url.url);
-                if (urlStr && (urlStr.includes('.mp4') || urlStr.includes('.m3u8') || urlStr.includes('.mpd') || urlStr.includes('get_file') || urlStr.includes('.webm'))) {
-                    console.log('[INTERCEPT] fetch intercepted for:', urlStr);
-                    var headers = {};
-                    if (options && options.headers) {
-                        if (options.headers instanceof Headers) {
-                            options.headers.forEach(function(value, key) { headers[key] = value; });
-                        } else if (Array.isArray(options.headers)) {
-                            options.headers.forEach(function(h) { headers[h[0]] = h[1]; });
-                        } else { Object.assign(headers, options.headers); }
-                    }
-                    headers['Referer'] = document.referrer || window.location.href;
-                    headers['Origin'] = window.location.origin;
-                    headers['Sec-Fetch-Dest'] = 'video';
-                    headers['Sec-Fetch-Mode'] = 'no-cors';
-                    headers['Sec-Fetch-Site'] = 'same-origin';
-                    headers['Sec-Fetch-User'] = '?1';
-                    headers['Upgrade-Insecure-Requests'] = '1';
-                    headers['Accept'] = 'video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5';
-                    headers['Accept-Language'] = 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7';
-                    headers['Accept-Encoding'] = 'identity;q=1, *;q=0';
-                    headers['Range'] = 'bytes=0-';
-                    
-                    if (!window.__videoHeadersCaptured) {
-                        window.__videoHeadersCaptured = true;
-                        window.__capturedHeaders = headers;
-                        window.__capturedVideoUrl = urlStr;
-                        console.log('[INTERCEPT] Captured headers:', headers);
-                        // Send to host
-                        try { window.sendExtractionResult({ capturedHeaders: headers, videoUrl: urlStr }); } catch(e) {}
-                    }
-                }
-                return originalFetch.apply(this, arguments);
-            };
-            
-            var originalXHROpen = XMLHttpRequest.prototype.open;
-            XMLHttpRequest.prototype.open = function(method, url) {
-                if (url && (url.includes('.mp4') || url.includes('.m3u8') || url.includes('.mpd') || url.includes('get_file') || url.includes('.webm'))) {
-                    this._videoUrl = url;
-                }
-                return originalXHROpen.apply(this, arguments);
-            };
-            
-            var originalXHRSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
-            XMLHttpRequest.prototype.setRequestHeader = function(header, value) {
-                if (this._videoUrl) {
-                    if (!this._capturedHeaders) this._capturedHeaders = {};
-                    this._capturedHeaders[header] = value;
-                }
-                return originalXHRSetRequestHeader.apply(this, arguments);
-            };
-            
-            var originalXHRSend = XMLHttpRequest.prototype.send;
-            XMLHttpRequest.prototype.send = function() {
-                if (this._videoUrl && this._capturedHeaders) {
-                    console.log('[INTERCEPT] XHR send for:', this._videoUrl);
-                    var headers = this._capturedHeaders;
-                    headers['Referer'] = document.referrer || window.location.href;
-                    headers['Origin'] = window.location.origin;
-                    headers['Sec-Fetch-Dest'] = 'video';
-                    headers['Sec-Fetch-Mode'] = 'no-cors';
-                    headers['Sec-Fetch-Site'] = 'same-origin';
-                    headers['Sec-Fetch-User'] = '?1';
-                    headers['Upgrade-Insecure-Requests'] = '1';
-                    headers['Accept'] = headers['Accept'] || 'video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5';
-                    headers['Accept-Language'] = headers['Accept-Language'] || 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7';
-                    headers['Accept-Encoding'] = headers['Accept-Encoding'] || 'identity;q=1, *;q=0';
-                    headers['Range'] = headers['Range'] || 'bytes=0-';
-                    
-                    if (!window.__videoHeadersCaptured) {
-                        window.__videoHeadersCaptured = true;
-                        window.__capturedHeaders = headers;
-                        window.__capturedVideoUrl = this._videoUrl;
-                        console.log('[INTERCEPT] Captured XHR headers:', headers);
-                        try { window.sendExtractionResult({ capturedHeaders: headers, videoUrl: this._videoUrl }); } catch(e) {}
-                    }
-                }
-                return originalXHRSend.apply(this, arguments);
-            };
-        })();
-        """
-        
-        page.add_init_script(intercept_script)
+        # Early pass của Media/extraction.js (hook fetch/XHR) chạy ở document start,
+        # đúng như WKUserScript trong app.
+        page.add_init_script(early_script)
         
         # Navigate to URL (use "commit" like GameHub for faster response)
         print(f"   Loading page...")
@@ -275,21 +200,13 @@ def run_extraction(url: str, output_dir: Path, wait_time: int = 30):
                 except Exception as e:
                     print(f"   ⚠️ Redirect error: {e}")
         
-        # Wait for page to be more fully loaded (like GameHub does)
+        # Như app: lượt chính chạy lúc documentEnd (DOMContentLoaded), không chờ trang tải hết
+        # quảng cáo. Script tự theo dõi thêm 10s sau đó.
         try:
-            page.wait_for_load_state("networkidle", timeout=15000)
+            page.wait_for_load_state("domcontentloaded", timeout=15000)
         except:
             pass
         
-        # Wait a bit more for dynamic content
-        page.wait_for_timeout(5000)
-        
-        # Now inject extraction script (atDocumentEnd equivalent)
-        # Replace webkit.messageHandlers with our exposed function
-        script = script.replace(
-            "window.webkit.messageHandlers.videoExtractor.postMessage(data);",
-            "window.sendExtractionResult(data);"
-        )
         print(f"   Injecting extraction script...")
         page.evaluate(script)
         

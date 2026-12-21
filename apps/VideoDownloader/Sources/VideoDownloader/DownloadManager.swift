@@ -110,10 +110,57 @@ final class DownloadItem: Identifiable, ObservableObject {
         }
         #endif
 
+        // HLS là nhiều request (playlist + segment) nên không đi qua background URLSession
+        // một-URL được: tự tải từng segment rồi ghép/remux. Xem HLSDownloader.
+        if let mediaURL = hlsURL ?? videoURL, MediaCandidate.kind(of: mediaURL) == .hls {
+            startHLS(playlistURL: mediaURL)
+            return
+        }
+
         BackgroundDownloader.shared.startDownload(for: self)
     }
 
+    private var hlsTask: Task<Void, Never>?
+
+    private func startHLS(playlistURL: URL) {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let directory = documents.appendingPathComponent("VideoDownloader/Downloads", isDirectory: true)
+        let name = Self.fileName(for: originalURL)
+        var options = HLSDownloader.Options(headers: getCapturedHeaders(), cookies: getCookies())
+        options.referer = originalURL.absoluteString
+
+        hlsTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let output = try await HLSDownloader.download(itemID: self.id, playlistURL: playlistURL,
+                                                              directory: directory, name: name, options: options) { progress in
+                    self.updateProgress(progress.fraction, downloaded: progress.downloaded, total: progress.downloaded)
+                }
+                switch output {
+                case .mp4(let url), .raw(let url, _):
+                    self.complete(fileURL: url)
+                }
+            } catch {
+                if Task.isCancelled { return }
+                self.fail(error: error)
+            }
+        }
+    }
+
+    /// Tên file từ URL gốc của trang (bỏ query, ký tự lạ).
+    static func fileName(for url: URL) -> String {
+        var base = url.host.map { $0.replacingOccurrences(of: "www.", with: "") } ?? "video"
+        if let last = url.pathComponents.last(where: { !$0.isEmpty && $0 != "/" }) {
+            base += "-" + last
+        }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+        base = String(base.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }.prefix(80))
+        return base.isEmpty ? UUID().uuidString : base
+    }
+
     func cancel() {
+        hlsTask?.cancel()
+        HLSDownloader.cancel(itemID: id)
         BackgroundDownloader.shared.cancel(itemID: id)
         cleanupBackgroundTask()
     }

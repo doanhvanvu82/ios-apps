@@ -18,6 +18,11 @@ let package = Package(
     targets: [
         .target(
             name: "VideoDownloader",
+            resources: [
+                // Script trích xuất dùng chung với harness Linux (tools/videodownloader-harness đọc
+                // thẳng file này) — một nguồn duy nhất, không còn bản sao lệch nhau.
+                .copy("Media/extraction.js"),
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

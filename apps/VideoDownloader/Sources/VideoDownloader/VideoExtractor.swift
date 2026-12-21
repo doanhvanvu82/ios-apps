@@ -71,102 +71,15 @@ final class VideoExtractor: NSObject, ObservableObject {
             config.mediaTypesRequiringUserActionForPlayback = []
             config.userContentController.add(self, name: "videoExtractor")
             config.userContentController.add(self, name: "videoDownloader")
-            
-            // Inject fetch/XHR intercept script at document start (before page loads)
-            let interceptScript = """
-            (function() {
-                console.log('[INTERCEPT] Script loaded at document start');
-                var originalFetch = window.fetch;
-                window.fetch = function(url, options) {
-                    var urlStr = typeof url === 'string' ? url : (url && url.url);
-                    if (urlStr && (urlStr.includes('.mp4') || urlStr.includes('.m3u8') || urlStr.includes('.mpd') || urlStr.includes('get_file') || urlStr.includes('.webm'))) {
-                        console.log('[INTERCEPT] fetch intercepted for:', urlStr);
-                        var headers = {};
-                        if (options && options.headers) {
-                            if (options.headers instanceof Headers) {
-                                options.headers.forEach(function(value, key) {
-                                    headers[key] = value;
-                                });
-                            } else if (Array.isArray(options.headers)) {
-                                options.headers.forEach(function(h) { headers[h[0]] = h[1]; });
-                            } else {
-                                Object.assign(headers, options.headers);
-                            }
-                        }
-                        headers['Referer'] = document.referrer || window.location.href;
-                        headers['Origin'] = window.location.origin;
-                        headers['Sec-Fetch-Dest'] = 'video';
-                        headers['Sec-Fetch-Mode'] = 'no-cors';
-                        headers['Sec-Fetch-Site'] = 'same-origin';
-                        headers['Sec-Fetch-User'] = '?1';
-                        headers['Upgrade-Insecure-Requests'] = '1';
-                        headers['Accept'] = 'video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5';
-                        headers['Accept-Language'] = 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7';
-                        headers['Accept-Encoding'] = 'identity;q=1, *;q=0';
-                        headers['Range'] = 'bytes=0-';
-                        
-                        if (!window.__videoHeadersCaptured) {
-                            window.__videoHeadersCaptured = true;
-                            window.__capturedHeaders = headers;
-                            window.__capturedVideoUrl = urlStr;
-                            console.log('[INTERCEPT] Captured headers:', headers);
-                        }
-                    }
-                    return originalFetch.apply(this, arguments);
-                };
-                
-                var originalXHROpen = XMLHttpRequest.prototype.open;
-                XMLHttpRequest.prototype.open = function(method, url) {
-                    if (url && (url.includes('.mp4') || url.includes('.m3u8') || url.includes('.mpd') || url.includes('get_file') || url.includes('.webm'))) {
-                        console.log('[INTERCEPT] XHR open for:', url);
-                        this._videoUrl = url;
-                        this._videoMethod = method;
-                    }
-                    return originalXHROpen.apply(this, arguments);
-                };
-                
-                var originalXHRSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
-                XMLHttpRequest.prototype.setRequestHeader = function(header, value) {
-                    if (this._videoUrl) {
-                        if (!this._capturedHeaders) this._capturedHeaders = {};
-                        this._capturedHeaders[header] = value;
-                    }
-                    return originalXHRSetRequestHeader.apply(this, arguments);
-                };
-                
-                var originalXHRSend = XMLHttpRequest.prototype.send;
-                XMLHttpRequest.prototype.send = function() {
-                    if (this._videoUrl && this._capturedHeaders) {
-                        console.log('[INTERCEPT] XHR send for:', this._videoUrl);
-                        var headers = this._capturedHeaders;
-                        headers['Referer'] = document.referrer || window.location.href;
-                        headers['Origin'] = window.location.origin;
-                        headers['Sec-Fetch-Dest'] = 'video';
-                        headers['Sec-Fetch-Mode'] = 'no-cors';
-                        headers['Sec-Fetch-Site'] = 'same-origin';
-                        headers['Sec-Fetch-User'] = '?1';
-                        headers['Upgrade-Insecure-Requests'] = '1';
-                        headers['Accept'] = headers['Accept'] || 'video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5';
-                        headers['Accept-Language'] = headers['Accept-Language'] || 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7';
-                        headers['Accept-Encoding'] = headers['Accept-Encoding'] || 'identity;q=1, *;q=0';
-                        headers['Range'] = headers['Range'] || 'bytes=0-';
-                        
-                        if (!window.__videoHeadersCaptured) {
-                            window.__videoHeadersCaptured = true;
-                            window.__capturedHeaders = headers;
-                            window.__capturedVideoUrl = this._videoUrl;
-                            console.log('[INTERCEPT] Captured XHR headers:', headers);
-                        }
-                    }
-                    return originalXHRSend.apply(this, arguments);
-                };
-            })();
-            """
-            
-            let userScript = WKUserScript(source: interceptScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-            config.userContentController.addUserScript(userScript)
-            config.userContentController.addUserScript(WKUserScript(source: extractionScript(earlyPass: true), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-            AppLog.info("VideoExtractor: WKWebViewConfiguration created with intercept script")
+
+            // Một script duy nhất (Media/extraction.js) cho cả 2 lượt: documentStart ở mọi frame
+            // (hook fetch/XHR, player thường nằm trong iframe khác origin) và documentEnd ở frame chính
+            // (gom ứng viên + theo dõi rồi gửi).
+            let earlyScript = ExtractionScript.source(earlyPass: true)
+            let mainScript = ExtractionScript.source(earlyPass: false)
+            config.userContentController.addUserScript(WKUserScript(source: earlyScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            config.userContentController.addUserScript(WKUserScript(source: mainScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            AppLog.info("VideoExtractor: WKWebViewConfiguration created with extraction script")
             
             // 1×1 gần trong suốt thay vì isHidden: WebKit coi view ẩn / ngoài cửa sổ là không hiển thị
             // và hoãn tải trang (xem attachToWindow).
@@ -217,6 +130,15 @@ final class VideoExtractor: NSObject, ObservableObject {
     func setupRequestCapture() {
         lastCapturedHeaders = [:]
         hasCapturedHeaders = false
+        frameCandidates = []
+    }
+
+    /// Ứng viên do frame con báo (iframe player khác origin).
+    private var frameCandidates: [MediaCandidate] = []
+
+    private func rememberFrameCandidate(_ urlString: String, fromElement: Bool) {
+        guard let url = URL(string: urlString), !frameCandidates.contains(where: { $0.url == url }) else { return }
+        frameCandidates.append(MediaCandidate(url: url, fromElement: fromElement))
     }
     
     /// Trích xuất video URL từ link
@@ -449,489 +371,11 @@ final class VideoExtractor: NSObject, ObservableObject {
         }
     }
 
-    /// JavaScript trích xuất video cho các trang phổ biến
-    /// earlyPass: chạy lúc DOMContentLoaded (trang nhiều quảng cáo có thể mất >30s mới didFinish);
-    /// lượt này chỉ báo khi tìm thấy video, lỗi để lượt sau didFinish quyết định.
+    /// Script trích xuất dùng chung với harness Linux: Media/extraction.js.
+    /// earlyPass: inject lúc documentStart (mọi frame, chỉ hook request);
+    /// false: inject lúc documentEnd ở frame chính (gom ứng viên, theo dõi, gửi kết quả).
     private func extractionScript(earlyPass: Bool) -> String {
-        """
-        (function() {
-            var earlyPass = \(earlyPass);
-            // Gui ket qua ve app qua message handler
-            function sendResult(data) {
-                try {
-                    window.webkit.messageHandlers.videoExtractor.postMessage(data);
-                } catch (e) {
-                    console.error('sendResult error:', e);
-                }
-            }
-
-            // Debug log
-            function debugLog(msg) {
-                sendResult({ debug: msg });
-            }
-
-            // Da gui ket qua chua (tranh gui trung)
-            var hasSentResult = false;
-            function sendOnce(data) {
-                if (earlyPass && data.error) {
-                    debugLog('Early pass bo qua loi: ' + data.error);
-                    return;
-                }
-                if (!hasSentResult) {
-                    hasSentResult = true;
-                    debugLog('sendOnce: ' + JSON.stringify(data));
-                    sendResult(data);
-                }
-            }
-
-            debugLog('Extractor script started, hostname: ' + window.location.hostname);
-
-            // Thu cac extractor theo domain
-            var hostname = window.location.hostname.replace('www.', '');
-
-            // TikTok
-            if (hostname.includes('tiktok.com')) {
-                debugLog('Running TikTok extractor');
-                extractTikTok();
-            }
-            // YouTube
-            else if (hostname.includes('youtube.com') || hostname.includes('youtu.be')) {
-                extractYouTube();
-            }
-            // Twitter / X
-            else if (hostname.includes('twitter.com') || hostname.includes('x.com')) {
-                extractTwitter();
-            }
-            // Facebook
-            else if (hostname.includes('facebook.com') || hostname.includes('fb.watch')) {
-                extractFacebook();
-            }
-            // Instagram
-            else if (hostname.includes('instagram.com')) {
-                extractInstagram();
-            }
-            // Generic: tim <video> tag
-            else {
-                extractGeneric();
-            }
-
-            // --- TikTok (cai tien: doi video element, tim __NEXT_DATA__, mutation observer) ---
-            function extractTikTok() {
-                debugLog('extractTikTok called');
-
-                // 1. Thu ngay: tim <video> da co
-                var video = document.querySelector('video');
-                debugLog('Initial video element: ' + (video ? 'found, src=' + video.src : 'not found'));
-                // TikTok video URL format: https://v16-webapp-prime.tiktok.com/video/tos/.../?mime_type=video_mp4&...
-                var isVideoUrl = video && video.src && (
-                    video.src.includes('.mp4') || 
-                    video.src.includes('.m3u8') || 
-                    video.src.includes('.mpd') || 
-                    video.src.includes('.webm') ||
-                    video.src.includes('blob:') ||
-                    video.src.includes('mime_type=video_mp4') ||
-                    video.src.includes('mime_type=video_hls') ||
-                    video.src.includes('video/') && (video.src.includes('tiktok.com') || video.src.includes('facebook.com') || video.src.includes('instagram.com') || video.src.includes('twitter.com') || video.src.includes('x.com'))
-                );
-                if (isVideoUrl) {
-                    debugLog('Found video URL: ' + video.src);
-                    sendOnce({
-                        videoURL: video.src,
-                        title: document.title,
-                        thumbnail: video.poster || '',
-                        duration: video.duration
-                    });
-                    return;
-                }
-
-                // 2. Thu tim trong __NEXT_DATA__ (Next.js data)
-                var nextDataScript = document.querySelector('#__NEXT_DATA__');
-                debugLog('__NEXT_DATA__ script: ' + (nextDataScript ? 'found' : 'not found'));
-                if (nextDataScript) {
-                    try {
-                        var data = JSON.parse(nextDataScript.textContent);
-                        debugLog('Parsed __NEXT_DATA__, keys: ' + Object.keys(data).join(', '));
-                        var videoUrl = findVideoInObject(data);
-                        if (videoUrl) {
-                            debugLog('Found video in __NEXT_DATA__: ' + videoUrl);
-                            sendOnce({
-                                videoURL: videoUrl,
-                                title: document.title,
-                                thumbnail: '',
-                                duration: null
-                            });
-                            return;
-                        } else {
-                            debugLog('No video URL found in __NEXT_DATA__');
-                        }
-                    } catch (e) {
-                        debugLog('Error parsing __NEXT_DATA__: ' + e);
-                    }
-                }
-
-                // 3. Tim trong tat ca script[type="application/json"]
-                var jsonScripts = document.querySelectorAll('script[type="application/json"]');
-                debugLog('Found ' + jsonScripts.length + ' application/json scripts');
-                for (var i = 0; i < jsonScripts.length; i++) {
-                    var s = jsonScripts[i];
-                    try {
-                        var data = JSON.parse(s.textContent);
-                        var videoUrl = findVideoInObject(data);
-                        if (videoUrl) {
-                            debugLog('Found video in json script #' + i + ': ' + videoUrl);
-                            sendOnce({
-                                videoURL: videoUrl,
-                                title: document.title,
-                                thumbnail: '',
-                                duration: null
-                            });
-                            return;
-                        }
-                    } catch (e) {
-                        debugLog('Error parsing json script #' + i + ': ' + e);
-                    }
-                }
-
-                // 4. Tim trong window.__INITIAL_STATE__ hoac cac global khac
-                if (window.__INITIAL_STATE__) {
-                    debugLog('Found window.__INITIAL_STATE__');
-                    var videoUrl = findVideoInObject(window.__INITIAL_STATE__);
-                    if (videoUrl) {
-                        debugLog('Found video in __INITIAL_STATE__: ' + videoUrl);
-                        sendOnce({
-                            videoURL: videoUrl,
-                            title: document.title,
-                            thumbnail: '',
-                            duration: null
-                        });
-                        return;
-                    }
-                }
-
-                // 5. MutationObserver: doi <video> xuat hien (TikTok render sau)
-                debugLog('Starting MutationObserver for video element');
-                var observer = new MutationObserver(function(mutations) {
-                    var video = document.querySelector('video');
-                    var isVideoUrl = video && video.src && (
-                        video.src.includes('.mp4') || 
-                        video.src.includes('.m3u8') || 
-                        video.src.includes('.mpd') || 
-                        video.src.includes('.webm') ||
-                        video.src.includes('blob:') ||
-                        video.src.includes('mime_type=video_mp4') ||
-                        video.src.includes('mime_type=video_hls') ||
-                        video.src.includes('video/') && (video.src.includes('tiktok.com') || video.src.includes('facebook.com') || video.src.includes('instagram.com') || video.src.includes('twitter.com') || video.src.includes('x.com'))
-                    );
-                    if (isVideoUrl) {
-                        debugLog('MutationObserver found video: ' + video.src);
-                        observer.disconnect();
-                        sendOnce({
-                            videoURL: video.src,
-                            title: document.title,
-                            thumbnail: video.poster || '',
-                            duration: video.duration
-                        });
-                    }
-                });
-                observer.observe(document.documentElement, { childList: true, subtree: true });
-
-                // Timeout 15s neu khong thay video
-                setTimeout(function() {
-                    debugLog('MutationObserver timeout');
-                    observer.disconnect();
-                    if (!hasSentResult) {
-                        sendOnce({ error: 'Khong tim thay video TikTok sau 15s' });
-                    }
-                }, 15000);
-            }
-
-            // --- YouTube ---
-            function extractYouTube() {
-                sendOnce({
-                    error: 'YouTube khong ho tro tai truc tiep. Dung yt-dlp hoac app khac.'
-                });
-            }
-
-            // --- Twitter / X ---
-            function extractTwitter() {
-                var videos = document.querySelectorAll('video');
-                for (var v of videos) {
-                    if (v.src && v.src.includes('.mp4')) {
-                        sendOnce({
-                            videoURL: v.src,
-                            title: document.title,
-                            thumbnail: v.poster || '',
-                            duration: v.duration
-                        });
-                        return;
-                    }
-                }
-
-                var player = document.querySelector('[data-testid="videoPlayer"] video');
-                if (player && player.src) {
-                    sendOnce({
-                        videoURL: player.src,
-                        title: document.title,
-                        thumbnail: player.poster || '',
-                        duration: player.duration
-                    });
-                    return;
-                }
-
-                sendOnce({ error: 'Khong tim thay video Twitter/X' });
-            }
-
-            // --- Facebook ---
-            function extractFacebook() {
-                var video = document.querySelector('video');
-                if (video && video.src) {
-                    sendOnce({
-                        videoURL: video.src,
-                        title: document.title,
-                        thumbnail: video.poster || '',
-                        duration: video.duration
-                    });
-                    return;
-                }
-
-                sendOnce({ error: 'Khong tim thay video Facebook' });
-            }
-
-            // --- Instagram ---
-            function extractInstagram() {
-                var video = document.querySelector('video');
-                if (video && video.src) {
-                    sendOnce({
-                        videoURL: video.src,
-                        title: document.title,
-                        thumbnail: video.poster || '',
-                        duration: video.duration
-                    });
-                    return;
-                }
-
-                sendOnce({ error: 'Khong tim thay video Instagram' });
-            }
-
-            // --- Generic ---
-            function extractGeneric() {
-                debugLog('Running generic extractor');
-
-                // Cloudflare: KHÔNG coi script challenge ẩn là chặn. Hầu hết trang
-                // (kể cả hentaiz) chèn /cdn-cgi/challenge-platform vào mọi trang đã
-                // qua xác minh, player vẫn chạy bình thường → quét video như thường.
-                var pageTitle = (document.title || '').toLowerCase();
-                if (pageTitle.includes('just a moment') ||
-                    pageTitle.includes('attention required') ||
-                    pageTitle.includes('checking your browser')) {
-                    sendOnce({ error: 'CLOUDFLARE_CHALLENGE: Trang web yêu cầu xác minh trình duyệt' });
-                    return;
-                }
-
-                // 1. Tim <video> voi src hoac <source> ben trong
-                var videos = document.querySelectorAll('video');
-                for (var v of videos) {
-                    // Check video.src (bo qua blob: — không tải trực tiếp được)
-                    var isVideoUrl = v.src && v.src.indexOf('blob:') !== 0 && (
-                        v.src.includes('.mp4') || 
-                        v.src.includes('.m3u8') || 
-                        v.src.includes('.mpd') || 
-                        v.src.includes('.webm') ||
-                        v.src.includes('mime_type=video_mp4') ||
-                        v.src.includes('mime_type=video_hls')
-                    );
-                    if (isVideoUrl) {
-                        debugLog('Found video.src: ' + v.src);
-                        sendOnce({
-                            videoURL: v.src,
-                            title: document.title,
-                            thumbnail: v.poster || '',
-                            duration: v.duration
-                        });
-                        return;
-                    }
-
-                    // Check <source> tags inside video (blob: bỏ qua)
-                    var sources = v.querySelectorAll('source');
-                    for (var s of sources) {
-                        if (s.src && s.src.indexOf('blob:') !== 0 && (s.src.includes('.mp4') || s.src.includes('.m3u8') || s.src.includes('.mpd') || s.src.includes('.webm'))) {
-                            debugLog('Found source.src: ' + s.src);
-                            sendOnce({
-                                videoURL: s.src,
-                                title: document.title,
-                                thumbnail: v.poster || '',
-                                duration: v.duration
-                            });
-                            return;
-                        }
-                    }
-                }
-
-                // KVS player (kt_player): flashvars con chua event_reporting*.mp4 la beacon tra GIF 1x1,
-                // nen phai lay video_url/video_alt_url* truoc khi quet regex .mp4 trong script.
-                var fv = window.flashvars;
-                if (fv && typeof fv === 'object') {
-                    var kvsKeys = ['video_alt_url3', 'video_alt_url2', 'video_alt_url', 'video_url'];
-                    for (var key of kvsKeys) {
-                        var kvsUrl = fv[key];
-                        if (typeof kvsUrl === 'string' && kvsUrl.indexOf('http') === 0) {
-                            debugLog('Found KVS flashvars.' + key + ': ' + kvsUrl);
-                            sendOnce({
-                                videoURL: kvsUrl,
-                                title: fv.video_title || document.title,
-                                thumbnail: fv.preview_url || '',
-                                duration: null
-                            });
-                            return;
-                        }
-                    }
-                }
-
-                // 2. Tim HLS stream trong scripts (hls.js, video.js, etc.)
-                var scripts = document.querySelectorAll('script');
-                for (var s of scripts) {
-                    var content = s.textContent || s.innerText || '';
-                    // Look for m3u8 URLs in JS
-                    var m3u8Regex = new RegExp('[\"\\'](https?:\\/\\/[^\"\\']+\\.m3u8[^\"\\']*)[\"\\']', 'gi');
-                    var m3u8Matches = content.match(m3u8Regex);
-                    if (m3u8Matches) {
-                        for (var match of m3u8Matches) {
-                            var url = match.replace(/^[\"\\']|[\"\\']$/g, '');
-                            debugLog('Found HLS in script: ' + url);
-                            sendOnce({
-                                videoURL: url,
-                                title: document.title,
-                                thumbnail: '',
-                                duration: null
-                            });
-                            return;
-                        }
-                    }
-                    
-                    // Look for mp4 URLs in JS
-                    var mp4Regex = new RegExp('[\"\\'](https?:\\/\\/[^\"\\']+\\.mp4[^\"\\']*)[\"\\']', 'gi');
-                    var mp4Matches = content.match(mp4Regex);
-                    if (mp4Matches) {
-                        for (var match of mp4Matches) {
-                            var url = match.replace(/^[\"\\']|[\"\\']$/g, '');
-                            debugLog('Found MP4 in script: ' + url);
-                            sendOnce({
-                                videoURL: url,
-                                title: document.title,
-                                thumbnail: '',
-                                duration: null
-                            });
-                            return;
-                        }
-                    }
-                }
-
-                // 3. Tim iframe chua video
-                var iframes = document.querySelectorAll('iframe');
-                for (var iframe of iframes) {
-                    try {
-                        var iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-                        if (iframeDoc) {
-                            var iframeVideos = iframeDoc.querySelectorAll('video');
-                            for (var v of iframeVideos) {
-                                if (v.src && (v.src.includes('.mp4') || v.src.includes('.m3u8') || v.src.includes('.mpd') || v.src.includes('.webm') || v.src.includes('blob:'))) {
-                                    debugLog('Found video in iframe: ' + v.src);
-                                    sendOnce({
-                                        videoURL: v.src,
-                                        title: document.title,
-                                        thumbnail: v.poster || '',
-                                        duration: v.duration
-                                    });
-                                    return;
-                                }
-                            }
-                        }
-                    } catch (e) {
-                        // Cross-origin iframe, can't access
-                    }
-                }
-
-                // 4. Tim link tai truc tiep
-                var links = document.querySelectorAll('a[href$=".mp4"], a[href$=".m3u8"], a[href$=".mpd"], a[href$=".webm"]');
-                if (links.length > 0) {
-                    debugLog('Found direct link: ' + links[0].href);
-                    sendOnce({
-                        videoURL: links[0].href,
-                        title: document.title,
-                        thumbnail: '',
-                        duration: null
-                    });
-                    return;
-                }
-
-                // 5. Tim data attributes thuong dung cho video
-                var videoElements = document.querySelectorAll('[data-video], [data-src], [data-url], [data-hls], [data-dash]');
-                for (var el of videoElements) {
-                    var attrs = ['data-video', 'data-src', 'data-url', 'data-hls', 'data-dash'];
-                    for (var attr of attrs) {
-                        var val = el.getAttribute(attr);
-                        if (val && (val.includes('.mp4') || val.includes('.m3u8') || val.includes('.mpd') || val.includes('.webm') || val.includes('blob:'))) {
-                            debugLog('Found video in ' + attr + ': ' + val);
-                            sendOnce({
-                                videoURL: val,
-                                title: document.title,
-                                thumbnail: '',
-                                duration: null
-                            });
-                            return;
-                        }
-                    }
-                }
-
-                // 6. Check captured headers from fetch/XHR intercept
-                if (window.__videoHeadersCaptured && window.__capturedVideoUrl) {
-                    debugLog('Using captured video URL from fetch/XHR intercept');
-                    sendOnce({
-                        videoURL: window.__capturedVideoUrl,
-                        title: document.title,
-                        thumbnail: '',
-                        duration: null
-                    });
-                    return;
-                }
-
-                debugLog('Generic extractor: no video found');
-                sendOnce({ error: 'Khong tim thay video tren trang nay' });
-            }
-
-            // Helper: tim video URL trong object long nhau
-            function findVideoInObject(obj, depth = 0) {
-                if (!obj || depth > 6) return null;
-                if (typeof obj === 'string') {
-                    // Mo rong pattern: .mp4, .m3u8, video/, playAddr, downloadAddr, videoUrl, playUrl
-                    if (obj.includes('.mp4') || obj.includes('.m3u8') || 
-                        obj.includes('video/') || obj.includes('playAddr') || 
-                        obj.includes('downloadAddr') || obj.includes('playUrl') ||
-                        obj.includes('videoUrl')) {
-                        return obj;
-                    }
-                    return null;
-                }
-                if (Array.isArray(obj)) {
-                    for (var item of obj) {
-                        var result = findVideoInObject(item, depth + 1);
-                        if (result) return result;
-                    }
-                    return null;
-                }
-                for (var key in obj) {
-                    var lowerKey = key.toLowerCase();
-                    if (lowerKey.includes('video') || lowerKey.includes('url') || 
-                        lowerKey.includes('src') || lowerKey.includes('play') ||
-                        lowerKey.includes('addr') || lowerKey.includes('download')) {
-                        var result = findVideoInObject(obj[key], depth + 1);
-                        if (result) return result;
-                    }
-                }
-                return null;
-            }
-        })();
-        """
+        ExtractionScript.source(earlyPass: earlyPass)
     }
 #endif
 }
@@ -946,12 +390,18 @@ extension VideoExtractor: WKScriptMessageHandler {
             return 
         }
 
-        // Handle captured headers from fetch/XHR intercept
-        if let capturedHeaders = body["capturedHeaders"] as? [String: String],
-           let videoUrl = body["videoUrl"] as? String {
-            AppLog.info("VideoExtractor: Captured fetch headers for \(videoUrl): \(capturedHeaders)")
+        // Headers/cookies của request media bắt được (gửi kèm kết quả hoặc message riêng)
+        if let capturedHeaders = body["capturedHeaders"] as? [String: String] {
             lastCapturedHeaders = capturedHeaders
             hasCapturedHeaders = true
+            AppLog.info("VideoExtractor: captured headers for \(body["headerURL"] ?? "?"): \(capturedHeaders)")
+        }
+
+        // Frame con (iframe player khác origin) báo ứng viên: giữ lại để frame chính chọn.
+        // Script của frame chính không đọc được state của frame con.
+        if let candidate = body["candidate"] as? String {
+            AppLog.info("VideoExtractor: frame con báo ứng viên \(candidate)")
+            rememberFrameCandidate(candidate, fromElement: body["fromElement"] as? Bool ?? false)
             return
         }
 
@@ -964,6 +414,13 @@ extension VideoExtractor: WKScriptMessageHandler {
         AppLog.info("VideoExtractor: Received result message: \(body)")
 
         if let error = body["error"] as? String {
+            // Frame chính không thấy video nhưng frame con đã báo ứng viên → dùng cái tốt nhất
+            if !error.hasPrefix("CLOUDFLARE_CHALLENGE"), let best = MediaCandidate.best(from: frameCandidates) {
+                AppLog.info("VideoExtractor: dùng ứng viên từ frame con \(best.url.absoluteString)")
+                finish(with: ExtractionResult(videoURL: best.url, hlsURL: best.kind == .hls ? best.url : nil,
+                                              title: "", thumbnailURL: nil, duration: nil))
+                return
+            }
             AppLog.error("VideoExtractor: Extraction error: \(error)")
             finish(with: .failure(error))
             return
@@ -984,12 +441,7 @@ extension VideoExtractor: WKScriptMessageHandler {
             duration = nil
         }
         
-        let hlsURLString = body["hlsURL"] as? String
-        let hlsURL = hlsURLString.flatMap(URL.init)
-        
-        // Use HLS URL if available (adaptive quality), fallback to MP4
-        let finalURL = hlsURL ?? videoURL
-        
+        let hlsURL = MediaCandidate.kind(of: videoURL) == .hls ? videoURL : nil
         finish(with: ExtractionResult(videoURL: videoURL, hlsURL: hlsURL, title: title, thumbnailURL: thumbnail, duration: duration))
     }
 }
