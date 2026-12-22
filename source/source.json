@@ -4,26 +4,26 @@
   "sourceURL": "https://raw.githubusercontent.com/doanhvanvu82/ios-apps/main/source/source.json",
   "apps": [
     {
-      "name": "Game Hub",
-      "bundleIdentifier": "vn.vudv.gamehub",
+      "name": "AdsBlocker",
+      "bundleIdentifier": "vn.vudv.adsblocker",
       "developerName": "vudv",
       "subtitle": "Bản build từ máy tính",
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
-      "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub.png",
+      "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker.png",
       "tintColor": "#738CFF",
-      "version": "2.33",
-      "versionDate": "2026-11-30",
-      "versionDescription": "Build 133",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.33-133.ipa",
-      "size": 74878525,
+      "version": "1.77",
+      "versionDate": "2026-12-22",
+      "versionDescription": "Build 77",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.77-77.ipa",
+      "size": 2135615,
       "versions": [
         {
-          "version": "2.33",
-          "buildVersion": "133",
-          "date": "2026-11-30T08:49:33+00:00",
-          "localizedDescription": "Build 133",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.33-133.ipa",
-          "size": 74878525
+          "version": "1.77",
+          "buildVersion": "77",
+          "date": "2026-12-22T04:41:37+00:00",
+          "localizedDescription": "Build 77",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.77-77.ipa",
+          "size": 2135615
         }
       ],
       "appPermissions": {
@@ -32,26 +32,26 @@
       }
     },
     {
-      "name": "AdsBlocker",
-      "bundleIdentifier": "vn.vudv.adsblocker",
+      "name": "Game Hub",
+      "bundleIdentifier": "vn.vudv.gamehub",
       "developerName": "vudv",
       "subtitle": "Bản build từ máy tính",
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
-      "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker.png",
+      "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub.png",
       "tintColor": "#738CFF",
-      "version": "1.73",
-      "versionDate": "2026-11-30",
-      "versionDescription": "Build 73",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.73-73.ipa",
-      "size": 2033682,
+      "version": "2.33",
+      "versionDate": "2026-12-22",
+      "versionDescription": "Build 133",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.33-133.ipa",
+      "size": 74794709,
       "versions": [
         {
-          "version": "1.73",
-          "buildVersion": "73",
-          "date": "2026-11-30T08:49:33+00:00",
-          "localizedDescription": "Build 73",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.73-73.ipa",
-          "size": 2033682
+          "version": "2.33",
+          "buildVersion": "133",
+          "date": "2026-12-22T04:41:37+00:00",
+          "localizedDescription": "Build 133",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.33-133.ipa",
+          "size": 74794709
         }
       ],
       "appPermissions": {
@@ -68,18 +68,18 @@
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate.png",
       "tintColor": "#738CFF",
       "version": "1.79",
-      "versionDate": "2026-11-30",
+      "versionDate": "2026-12-22",
       "versionDescription": "Build 79",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.79-79.ipa",
-      "size": 378525,
+      "size": 377970,
       "versions": [
         {
           "version": "1.79",
           "buildVersion": "79",
-          "date": "2026-11-30T08:49:33+00:00",
+          "date": "2026-12-22T04:41:37+00:00",
           "localizedDescription": "Build 79",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.79-79.ipa",
-          "size": 378525
+          "size": 377970
         }
       ],
       "appPermissions": {
@@ -96,7 +96,7 @@
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive.png",
       "tintColor": "#738CFF",
       "version": "2.16",
-      "versionDate": "2026-12-01",
+      "versionDate": "2026-12-22",
       "versionDescription": "Build 116",
       "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.16-116.ipa",
       "size": 1214157,
@@ -104,7 +104,7 @@
         {
           "version": "2.16",
           "buildVersion": "116",
-          "date": "2026-12-01T06:45:20+00:00",
+          "date": "2026-12-22T04:41:37+00:00",
           "localizedDescription": "Build 116",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.16-116.ipa",
           "size": 1214157
@@ -123,19 +123,19 @@
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader.png",
       "tintColor": "#738CFF",
-      "version": "1.94",
-      "versionDate": "2026-12-01",
-      "versionDescription": "Build 94",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.94-94.ipa",
-      "size": 525875,
+      "version": "1.97",
+      "versionDate": "2026-12-22",
+      "versionDescription": "Build 97",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.97-97.ipa",
+      "size": 619482,
       "versions": [
         {
-          "version": "1.94",
-          "buildVersion": "94",
-          "date": "2026-12-01T14:12:36+00:00",
-          "localizedDescription": "Build 94",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.94-94.ipa",
-          "size": 525875
+          "version": "1.97",
+          "buildVersion": "97",
+          "date": "2026-12-22T04:41:37+00:00",
+          "localizedDescription": "Build 97",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-1.97-97.ipa",
+          "size": 619482
         }
       ],
       "appPermissions": {
