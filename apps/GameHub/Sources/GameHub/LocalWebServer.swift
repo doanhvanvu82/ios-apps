@@ -100,6 +100,9 @@ final class LocalWebServer {
         "zip": "application/zip",
         "atlas": "text/plain; charset=utf-8",
         "fnt": "application/octet-stream",
+        "dat": "application/octet-stream",   // Unity AssetBundle (.dat)
+        "pck": "application/octet-stream",   // Godot pack
+        "xp3": "application/octet-stream",   // KiriKiri archive
     ]
 
     /// Gốc tài nguyên: thư mục thường hoặc archive `.asar`.

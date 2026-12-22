@@ -115,11 +115,13 @@ enum EngineRuntime {
         // tên file pck thật của game.
         let executable = "index"
 
+        // Fix audio mix_rate = 0 warning: set default 44100 in config
+        // Also add audio_driver override for WebGL
         let config = """
-        {"args":[],"canvasResizePolicy":2,"executable":"\(executable)",\
+        {"args":["--audio-driver","WebAudio"],"canvasResizePolicy":2,"executable":"\(executable)",\
         "mainPack":"\(packName)",\
         "experimentalVK":false,"fileSizes":{"\(packName)":\(packSize),\
-        "\(executable).wasm":\(wasmSize)},"focusCanvas":true,"gdextensionLibs":[]}
+        "\(executable).wasm":\(wasmSize)},"focusCanvas":true,"gdextensionLibs":[],"audioDriver":"WebAudio","mixRate":44100}
         """
 
         return template
