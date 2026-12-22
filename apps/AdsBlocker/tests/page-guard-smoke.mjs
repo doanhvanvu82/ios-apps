@@ -61,11 +61,28 @@ const LATE = `<!doctype html><html><body style="margin:0">
   </script>
 </body></html>`;
 
+// Trang chặn cú chạm ở capture (chạy trước listener của extension) + xoá một lần phần tử lạ được chèn vào: trên
+// iPhone gặp trang làm picker không chọn được gì và cũng không bấm được Huỷ.
+const HOSTILE = `<!doctype html><html><body style="margin:0">
+  <div id="adbox" style="position:absolute;left:20px;top:20px;width:300px;height:250px;background:#fee">Quảng cáo</div>
+  <script>
+    for (const type of ["click", "pointerup", "mouseup", "touchend"]) {
+      window.addEventListener(type, (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, true);
+    }
+    let removed = false;
+    new MutationObserver(() => {
+      if (removed) return;
+      const host = document.querySelector("[data-adsblocker=picker]");
+      if (host) { removed = true; host.remove(); }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  </script>
+</body></html>`;
+
 const PAGES = {
   "https://news.test/a": NEWS, "https://news.test/real": "<p>Nội dung thật</p>",
   "https://ads.adnet.test/landing": "<p>QUẢNG CÁO</p>", "https://ads.adnet.test/l": "<p>QUẢNG CÁO</p>",
   "https://other.test/": "<p>Trang khác</p>", "https://blog.test/b": BLOG, "https://late.test/c": LATE,
-  "https://quiz.test/d": BLOG,
+  "https://quiz.test/d": BLOG, "https://hostile.test/e": HOSTILE,
 };
 
 // Rule đã lưu: ẩn hộp thoại + mở khoá cuộn (như bấm Ẩn trong bảng chọn với ô "Mở khoá cuộn" được tick); rule của
@@ -174,9 +191,16 @@ try {
   const tap = async (selector) => {
     const { x, y } = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-    for (const type of ["mousePressed", "mouseReleased"]) {
-      await cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
-    }
+    await press(x, y);
+  };
+  // Như ngón tay: pointer events + click ở cùng toạ độ (trang chặn click vẫn phải chọn được).
+  const press = async (x, y) => {
+    // Trang chặn cú chạm có thể preventDefault ngay từ pointerdown → Chrome huỷ gửi chuột tiếp theo
+    // (CDP treo mãi, không trả lời): hết giờ coi như cú chạm đã xảy ra. Đóng socket + kill Chrome ở finally
+    // nên lệnh còn treo không giữ tiến trình.
+    const send = (type) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, pointerType: "mouse" });
+    await Promise.race([send("mousePressed"), sleep(3000)]);
+    await Promise.race([send("mouseReleased"), sleep(3000)]);
     await sleep(700);
   };
 
@@ -267,6 +291,22 @@ try {
     const [rule] = await evaluate(`window.__sent.find((m) => m.type === "savePicked").rules`, iso);
     assert.equal(rule.unlockScroll, true);
     assert.equal(rule.fallback[0], "div.aab-backdrop");
+  });
+
+  await check("bảng chọn: trang chặn click/pointerup ở capture + xoá phần tử chèn vào → vẫn chọn được khối, Huỷ vẫn bấm được", async () => {
+    await open("https://hostile.test/e");
+    const iso = cdp.events.filter((e) => e.method === "Runtime.executionContextCreated")
+      .map((e) => e.params.context).filter((c) => c.name === "adsblocker").pop().id;
+    await evaluate("AdsBlockerPicker.start()", iso);
+    await tap("#adbox");
+    const shadow = `document.querySelector("[data-adsblocker=picker]").shadowRoot`;
+    assert.equal(await evaluate(`${shadow}.querySelector(".sheet").style.display`, iso), "block");
+    // Nút Huỷ: chạm thật vào bảng trên cùng, phải tắt chế độ chọn.
+    const cancel = await evaluate(`(() => { const r = ${shadow}.querySelector("[data-act=cancel]").getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, iso);
+    await Promise.race([press(cancel.x, cancel.y), sleep(6000)]);
+    assert.equal(await evaluate(`!!document.querySelector("[data-adsblocker=picker]")`, iso), false);
+    assert.equal(await evaluate(`!!document.querySelector("[data-adsblocker=picker]")`, iso), false);
   });
 } finally {
   chrome.kill();

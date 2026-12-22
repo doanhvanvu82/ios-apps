@@ -18,6 +18,16 @@
   const BUSY_LABEL = { hide: "Đang lưu…", ai: "Đang hỏi Gemini…", save: "Đang lưu…" };
   const SWALLOWED = ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend",
     "click", "auxclick", "dblclick", "contextmenu"];
+  // Trang tự huỷ cú chạm (listener chặn ở window/document chạy trước mình, hoặc shield bị trang phá) → không có
+  // sự kiện click nào tới được; đọc thẳng toạ độ của pointer/touch.
+  const PRESS_TYPES = new Set(["pointerup", "touchend", "mouseup"]);
+  const CLICK_TYPES = new Set(["click", "auxclick", "dblclick", "contextmenu"]);
+  // Chạm trong khoảng này quanh bảng điều khiển dưới đáy coi như chạm vào bảng: trượt tay khi cuộn bảng không được
+  // chọn khối phía sau, dù sự kiện click không tới được nút.
+  const PANEL_MARGIN = 8;
+  // Toạ độ đã xử lý → bỏ qua bản sao (touchend không có toạ độ rồi tới click cùng chỗ).
+  const HANDLED_MS = 600;
+  const HANDLED_DISTANCE = 12;
 
   let ui = null;
   let chain = [];
@@ -25,6 +35,7 @@
   let basic = null;
   let proposals = [];
   let previewEl = null;
+  const handled = [];
 
   const TEMPLATE = `
     <style>
@@ -96,6 +107,7 @@
 
   function start() {
     if (ui) return;
+    handled.length = 0;
     const host = document.createElement("div");
     host.setAttribute(C.OWN_ATTR, "picker");
     host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
@@ -108,51 +120,134 @@
     shadow.addEventListener("click", onPanelClick);
     // Click trong bảng của mình không được lan ra document (script quảng cáo của trang nghe ở đó).
     for (const type of SWALLOWED) host.addEventListener(type, (e) => e.stopPropagation());
-    for (const type of SWALLOWED) window.addEventListener(type, swallow, true);
-    window.addEventListener("scroll", placeBox, { passive: true });
-    window.addEventListener("resize", placeBox);
-    window.addEventListener("keydown", onKey, true);
+    // Trang có thể xoá phần tử của extension (anti-adblock chỉ xoá node lạ): gắn lại, tối đa vài lần để
+    // không quay vòng với observer của trang. Luôn gắn lại qua setTimeout: gắn ngay trong callback
+    // MutationObserver tạo chuỗi microtask vô hạn (trang treo cứng).
+    let reattached = 0;
+    const reattach = () => {
+      if (!ui || ui.host.isConnected || reattached >= 20) return;
+      reattached++;
+      document.documentElement.appendChild(ui.host);
+      setTimeout(reattach, 50);
+    };
+    const observer = new MutationObserver(() => {
+      if (ui && !ui.host.isConnected) setTimeout(reattach, 50);
+    });
+    observer.observe(document.documentElement, { childList: true });
+    ui.observer = observer;
     document.documentElement.appendChild(host);
   }
 
   function stop() {
     if (!ui) return;
-    for (const type of SWALLOWED) window.removeEventListener(type, swallow, true);
-    window.removeEventListener("scroll", placeBox);
-    window.removeEventListener("resize", placeBox);
-    window.removeEventListener("keydown", onKey, true);
+    ui.observer.disconnect();
     ui.host.remove();
     preview([]);
     ui = null;
     chain = [];
+    lastChain = [];
     basic = null;
     proposals = [];
   }
 
   function onKey(event) {
-    if (event.key === "Escape") stop();
+    if (!ui || event.key !== "Escape") return;
+    // Trang chặn phím ở capture trước mình vẫn không lấy được Esc.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stop();
   }
 
-  /** Chặn mọi cú chạm tới trang khi đang chọn: chạm vào quảng cáo không được mở tab/chạy script của trang. */
+  /** Chạm đang nằm trên bảng điều khiển (kể cả sát mép) → để bảng tự xử lý. */
+  function onPanel(x, y) {
+    if (!ui) return false;
+    for (const el of [ui.$(".bar"), ui.$(".sheet")]) {
+      if (!el || getComputedStyle(el).display === "none") continue;
+      const r = el.getBoundingClientRect();
+      if (x >= r.left - PANEL_MARGIN && x <= r.right + PANEL_MARGIN &&
+        y >= r.top - PANEL_MARGIN && y <= r.bottom + PANEL_MARGIN) return true;
+    }
+    return false;
+  }
+
+  /** Toạ độ (clientX/Y) của cú chạm; touch dùng changedTouches, pointer & chuột dùng clientX/Y. */
+  function pointOf(event) {
+    const touch = event.changedTouches && event.changedTouches[event.changedTouches.length - 1];
+    const x = touch ? touch.clientX : event.clientX;
+    const y = touch ? touch.clientY : event.clientY;
+    return { x, y };
+  }
+
+  /** Chỗ này đã xử lý rồi (touchstart/pointerup rồi click cùng toạ độ). */
+  function alreadyHandled(x, y) {
+    const now = performance.now();
+    while (handled.length && now - handled[0].time > HANDLED_MS) handled.shift();
+    const dup = handled.some((h) => Math.abs(h.x - x) <= HANDLED_DISTANCE && Math.abs(h.y - y) <= HANDLED_DISTANCE);
+    if (!dup) handled.push({ x, y, time: now });
+    return dup;
+  }
+
+  /**
+   * Chặn mọi cú chạm tới trang khi đang chọn: chạm vào quảng cáo không được mở tab/chạy script của trang.
+   * Không dựa vào click: trang có thể chặn click ở capture trước listener của extension → vẫn chọn từ
+   * toạ độ của pointerup/touchend/mouseup. Bảng điều khiển dùng composedPath, không dùng toạ độ, nên nút
+   * Huỷ/Ẩn luôn bấm được.
+   */
   function swallow(event) {
-    if (!ui || event.composedPath().includes(ui.host) && !event.composedPath().includes(ui.shield)) return;
+    if (!ui) return;
+    const path = event.composedPath();
+    if (path.includes(ui.host) && !path.includes(ui.shield)) {
+      // Bảng của mình: trang có thể chặn click ở capture trước bảng → chặn lại rồi phát lại bên trong shadow
+      // (composed: false → không ra tới trang) để nút Huỷ/Ẩn và các ô tick vẫn chạy. preventDefault để
+      // hành động mặc định (tick checkbox) chỉ xảy ra một lần, ở bản phát lại. Click do chính extension
+      // phát (không tin cậy, vd. test bấm nút bằng .click()) thì để nguyên.
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      // Toạ độ cú chạm: nút trong bảng dùng event.clientX/Y để biết chạm vào đâu (chỉ phát lại khi có).
+      if (event.type === "click" && Number.isFinite(event.clientX) && path[0] && path[0].dispatchEvent) {
+        event.preventDefault();
+        path[0].dispatchEvent(new MouseEvent("click", {
+          bubbles: true, composed: false, cancelable: true,
+          clientX: event.clientX, clientY: event.clientY, button: 0,
+        }));
+      }
+      return;
+    }
     event.stopImmediatePropagation();
     // Không preventDefault touchstart/pointerdown để vẫn cuộn được trang khi đang chọn.
     if (/^(click|mousedown|mouseup|auxclick|dblclick|contextmenu)$/.test(event.type)) event.preventDefault();
-    if (event.type === "click" && event.isTrusted && ui.sheet.dataset.busy !== "1") pickAt(event.clientX, event.clientY);
+    if (ui.sheet.dataset.busy === "1" || !event.isTrusted) return;
+    if (!PRESS_TYPES.has(event.type) && !CLICK_TYPES.has(event.type)) return;
+    const { x, y } = pointOf(event);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || onPanel(x, y) || alreadyHandled(x, y)) return;
+    pickAt(x, y);
   }
 
+  // Đăng ký ngay khi script nạp (document_start, trước script của trang): trang nào chặn cú chạm ở capture
+  // cũng không chặn được listener của mình. Chỉ làm việc khi bảng chọn đang bật (`ui`).
+  for (const type of SWALLOWED) window.addEventListener(type, swallow, true);
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("scroll", placeBox, { passive: true });
+  window.addEventListener("resize", placeBox);
+
   // ---------------------------------------------------------------- chọn khối
+
+  let lastChain = [];
 
   function pickAt(x, y) {
     ui.shield.style.pointerEvents = "none";
     const el = document.elementFromPoint(x, y);
     ui.shield.style.pointerEvents = "";
     if (!el || el === document.body || el === document.documentElement || ui.host.contains(el)) return;
-    chain = [];
+    // Cùng cú chạm xử lý hai lần (pointerup rồi click, hoặc click lặp): giữ mức Rộng/Hẹp người dùng đã chỉnh.
+    const next = [];
     for (let node = el; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-      chain.push(node);
+      next.push(node);
     }
+    const same = next.length === lastChain.length && next.every((n, i) => n === lastChain[i]);
+    lastChain = next;
+    if (same) return;
+    chain = next;
     level = slotIndex(chain.map((n) => n.getBoundingClientRect()));
     proposals = [];
     select();
@@ -170,6 +265,33 @@
       if (getComputedStyle(n).position === "fixed") return true;
     }
     return false;
+  }
+
+  /**
+   * Bảng dưới đáy có thể bị trang che bằng phần tử khác / overflow của tổ tiên: nút bấm được thật nhưng chạm
+   * không tới. Khi đó đưa bảng lên trên bằng style inline !important của chính nó và tổ tiên tới body.
+   */
+  function revealSheet() {
+    const sheet = ui.sheet;
+    const buttons = [...sheet.querySelectorAll("button[data-act]")].filter((b) => b.getBoundingClientRect().height);
+    const covered = (button) => {
+      const r = button.getBoundingClientRect();
+      return !document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        .some((n) => n === button || button.contains(n));
+    };
+    if (!buttons.some(covered)) return;
+    for (const el of [sheet, ui.$(".bar")]) {
+      el.style.setProperty("z-index", "2147483647", "important");
+      el.style.setProperty("pointer-events", "auto", "important");
+    }
+    for (let node = sheet.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.overflow !== "visible" || style.clipPath !== "none" || Number(style.opacity) < 1) {
+        node.style.setProperty("overflow", "visible", "important");
+        node.style.setProperty("clip-path", "none", "important");
+        node.style.setProperty("opacity", "1", "important");
+      }
+    }
   }
 
   function select() {
@@ -190,6 +312,8 @@
     ui.$(".scope-note").textContent = scopeProblem
       ? `— không được: ${scopeProblem}`
       : "— selector có dấu hiệu quảng cáo, dùng được cho trang khác";
+    // Nút "Rộng hơn/Hẹp hơn" và "Ẩn" nằm ngoài vùng bị trang che → bật lại nếu lần trước bị khoá.
+    for (const btn of ui.sheet.querySelectorAll("button[data-act]")) btn.disabled = false;
     ui.$("[data-act=grow]").disabled = level >= chain.length - 1;
     ui.$("[data-act=shrink]").disabled = level === 0;
     renderDomains(el);
@@ -197,6 +321,7 @@
     setStatus("");
     ui.sheet.style.display = "block";
     placeBox();
+    revealSheet();
   }
 
   function placeBox() {
