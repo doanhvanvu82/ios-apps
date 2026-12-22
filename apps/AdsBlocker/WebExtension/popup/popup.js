@@ -273,7 +273,7 @@ function ruleItem(host, rule, scope) {
   return el("li", {},
     el("div", {},
       el("span", { className: "tag", textContent: TYPE_LABEL[rule.type] }),
-      el("span", { className: "tag", textContent: rule.source === "manual" ? "Tự chọn" : "AI" }),
+      el("span", { className: "tag", textContent: rule.source === "manual" ? "Tự chọn" : rule.source === "auto" ? "Tự động" : "AI" }),
       rule.type === "block_domain" ? el("span", { className: "tag scope", textContent: "Mọi trang" }) : null,
       rule.unlockScroll ? el("span", { className: "tag", textContent: "Mở khoá cuộn" }) : null,
       el("code", { textContent: ruleText(rule) }),

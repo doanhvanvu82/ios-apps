@@ -1,0 +1,42 @@
+---
+description: Quy trình publish source.json cho Ksign (LAN khi ở nhà, GitHub khi ra ngoài)
+alwaysApply: true
+---
+
+# Publish source.json: LAN vs GitHub
+
+## Nguyên tắc
+
+| Tình huống | Lệnh | Source Ksign | Đặc điểm |
+|------------|------|--------------|----------|
+| **Ở nhà / cùng Wi-Fi** (IP 192.168.1.212) | `./toolkit/build_all.sh` → tự chạy `serve_sidestore.sh` | `http://192.168.1.212:8765/source.json` | Nhanh, không cần upload |
+| **Không ở nhà / muốn link cố định** | `./toolkit/publish_github.sh` | `https://raw.githubusercontent.com/doanhvanvu82/ios-apps/main/source/source.json` | Cố định mọi nơi, IPA từ GitHub Releases |
+
+## Auto-check IP (agent dùng)
+
+```bash
+# Kiểm tra IP LAN hiện tại
+CURRENT_IP=$(ip route get 1.1.1.1 | awk '{print $7; exit}')  # Linux
+# hoặc: CURRENT_IP=$(ipconfig getifaddr en0)  # macOS
+
+if [[ "$CURRENT_IP" == "192.168.1.212" ]]; then
+  echo "🏠 Ở nhà — dùng LAN source (build_all.sh tự cập nhật)"
+  # Không cần làm gì thêm, build_all.sh đã cập nhật sidestore/source.json
+else
+  echo "🌐 Ngoài nhà — publish GitHub"
+  ./toolkit/publish_github.sh
+fi
+```
+
+## Quy trình
+
+1. **Build app/mod**: `apps/<App>/build.sh` hoặc `mods/<Mod>/build.sh`
+2. **Cập nhật source LAN (tự động)**: `build_all.sh` chạy `sidestore_source.py` → `sidestore/source.json` → `serve_sidestore.sh` restart
+3. **Publish GitHub (khi cần)**: `./toolkit/publish_github.sh` — đọc `sidestore/source.json`, thay URL LAN bằng GitHub Releases, push `source/source.json` + upload IPA lên release `builds`
+
+## Lưu ý
+
+- `build_all.sh` **không** publish GitHub — chỉ cập nhật LAN.
+- `publish_github.sh` dùng `source.prev.json` để giữ entry cũ → **kiểm tra sau publish**: mọi `downloadURL`/`iconURL` phải trỏ `github.com/.../releases/download/builds/...`, không được còn URL raw (`raw.githubusercontent.com/.../source/*.ipa`).
+- IP LAN đổi khi đổi mạng (192.168.1.212 / 192.168.4.200...) — source LAN chỉ dùng được trong mạng đó.
+- Mod IPA: cần `SOURCE_KEEP_MODS=1 python3 toolkit/sidestore_source.py` hoặc `build_all.sh mods` mới đưa mod vào source (mod nằm trong `build-exclude.txt`).

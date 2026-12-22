@@ -39,21 +39,32 @@ const EXTENDED_CSS = /:-abp-|:has-text\(|:contains\(|:xpath\(|:style\(|:matches-
 const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
 
 /**
- * "||ads.example.com^$third-party,script,domain=a.com|~b.com" → { domain, allow, condition } hoặc null nếu không hỗ trợ.
- * condition chỉ chứa các khoá declarativeNetRequest (trừ requestDomains).
+ * Parse rule mạng ABP → { domain, allow, condition } hoặc null nếu không hỗ trợ.
+ * Hỗ trợ:
+ *   ||domain^$options                    (domain thuần)
+ *   ||domain/path^$options               (có path đơn giản → urlFilterContains)
+ *   @@||domain^$options                  (ngoại lệ allow)
+ *   @@||domain/path^$options             (ngoại lệ allow có path)
+ *   $third-party, $first-party, $domain=a.com|~b.com, $script,$image,...
+ * Không hỗ trợ: regex, $redirect, $csp, $removeparam, $all, $popup, $document...
+ * condition chỉ chứa khoá DNR (trừ requestDomains; gộp sau khi parse xong).
  */
 export function parseNetworkRule(line) {
   const text = line.trim();
+  if (!text || text.startsWith("!")) return null;
   const allow = text.startsWith("@@");
-  const m = /^(?:@@)?\|\|([a-z0-9.-]+)\^(?:\$(.+))?$/i.exec(text);
+  const core = allow ? text.slice(2) : text;
+  // ||domain^$options  hoặc  ||domain/path^$options
+  const m = /^\|\|([a-z0-9.-]+)(?:\/([^$#\s]+))?\^(?:\$(.+))?$/i.exec(core);
   if (!m) return null;
   const domain = m[1].toLowerCase();
   if (!DOMAIN_RE.test(domain)) return null;
+  const path = m[2] ? m[2].toLowerCase() : null;
 
   const condition = {};
   const types = [];
   const excludedTypes = [];
-  for (const raw of (m[2] || "").split(",").filter(Boolean)) {
+  for (const raw of (m[3] || "").split(",").filter(Boolean)) {
     const [name, value] = raw.split("=");
     const negated = name.startsWith("~");
     const key = name.replace(/^~/, "");
@@ -66,27 +77,37 @@ export function parseNetworkRule(line) {
       const include = [];
       const exclude = [];
       for (const d of value.split("|")) {
-        const name = d.replace(/^~/, "").toLowerCase();
-        if (!DOMAIN_RE.test(name)) return null;
-        (d.startsWith("~") ? exclude : include).push(name);
+        const n = d.replace(/^~/, "").toLowerCase();
+        if (!DOMAIN_RE.test(n)) return null;
+        (d.startsWith("~") ? exclude : include).push(n);
       }
       if (include.length) condition.initiatorDomains = include.sort();
       if (exclude.length) condition.excludedInitiatorDomains = exclude.sort();
     } else if (TYPE_MAP[key]) {
       (negated ? excludedTypes : types).push(TYPE_MAP[key]);
     } else {
+      // Tuỳ chọn không hỗ trợ (regex, redirect, csp, removeparam, all, popup, document...) → bỏ rule
       return null;
     }
   }
   if (types.length) condition.resourceTypes = [...new Set(types)].sort();
   if (excludedTypes.length) condition.excludedResourceTypes = [...new Set(excludedTypes)].sort();
+  // Path đơn giản → urlFilterContains (DNR hỗ trợ từ Safari 15.4)
+  if (path) condition.urlFilterContains = path;
   return { domain, allow, condition };
 }
 
-/** Gộp các rule cùng hành động + điều kiện thành rule DNR với requestDomains (≤ DOMAINS_PER_RULE domain/rule). */
+/** Gộp các rule cùng hành động + điều kiện thành rule DNR với requestDomains (≤ DOMAINS_PER_RULE domain/rule).
+ * Rule có urlFilterContains không gộp domain (mỗi domain một rule). */
 export function groupNetworkRules(parsed, firstId = 1) {
   const groups = new Map();
+  const standalone = [];
   for (const rule of parsed) {
+    // Rule có urlFilterContains (path) không gộp requestDomains → rule riêng cho từng domain.
+    if (rule.condition.urlFilterContains) {
+      standalone.push(rule);
+      continue;
+    }
     const key = JSON.stringify([rule.allow, rule.condition]);
     if (!groups.has(key)) groups.set(key, { allow: rule.allow, condition: rule.condition, domains: new Set() });
     groups.get(key).domains.add(rule.domain);
@@ -103,6 +124,15 @@ export function groupNetworkRules(parsed, firstId = 1) {
         condition: { ...condition, requestDomains: sorted.slice(i, i + DOMAINS_PER_RULE) },
       });
     }
+  }
+  // Rule có path: mỗi domain một rule (DNR không gộp urlFilterContains với requestDomains khác domain).
+  for (const rule of standalone) {
+    rules.push({
+      id: id++,
+      priority: rule.allow ? LIST_ALLOW_PRIORITY : LIST_BLOCK_PRIORITY,
+      action: { type: rule.allow ? "allow" : "block" },
+      condition: { ...rule.condition, requestDomains: [rule.domain] },
+    });
   }
   return rules;
 }

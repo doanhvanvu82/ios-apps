@@ -18,12 +18,25 @@
   const MAX_CANDIDATES = 40;
   const MAX_SCAN_ELEMENTS = 6000;
   const OVERLAY_SWEEP_MS = 30000;
+  // Viewport (cập nhật khi resize).
+  let vw = window.innerWidth;
+  let vh = window.innerHeight;
+  window.addEventListener("resize", () => { vw = window.innerWidth; vh = window.innerHeight; });
 
   // Quảng cáo phổ biến, selector đủ đặc thù để ẩn mọi nơi.
   const GENERIC_HIDE = [
     "ins.adsbygoogle", ".adsbygoogle", "[id^='div-gpt-ad']", "[id^='google_ads_iframe']",
     "iframe[src*='doubleclick.net']", "iframe[src*='googlesyndication.com']", "[data-ad-slot]",
     "[id^='taboola-']", ".OUTBRAIN", "iframe[src*='exoclick.com']", "iframe[src*='popads.net']",
+    // Khung đặt quảng cáo phổ biến (Google Ad Manager, Taboola, Outbrain, Media.net, Ezoic, PubMatic, OpenX...).
+    "iframe[src*='googletagservices.com']", "iframe[src*='securepubads.g.doubleclick.net']",
+    "iframe[src*='adservice.google.com']", "[id*='google_ads']", "[class*='adsbygoogle']",
+    "[id^='ad_']", "[class^='ad_']", "[id*='_ad_']", "[class*='_ad_']",
+    "iframe[src*='taboola.com']", "iframe[src*='outbrain.com']", "[id^='taboola-']", ".OUTBRAIN",
+    "iframe[src*='media.net']", "iframe[src*='mediavine.com']", "iframe[src*='adnxs.com']",
+    "iframe[src*='pubmatic.com']", "iframe[src*='rubiconproject.com']", "iframe[src*='openx.net']",
+    "iframe[src*='criteo.com']", "iframe[src*='adsystem.amazon']", "iframe[src*='amazon-adsystem.com']",
+    "[data-google-query-id]", "[data-ad-client]", "[data-ad-format]", "[data-ad-layout]",
   ];
 
   // Khoá storage chứa rule của trang (site gốc nếu tên miền này dùng chung rule với tên miền khác).
@@ -42,6 +55,10 @@
   let marksEl = null;
   // id → {el, selector} của lần snapshot gần nhất.
   let candidateInfo = new Map();
+  // Tự ẩn ứng viên điểm cao (score ≥ AUTO_HIDE_MIN): selector → {el, score, hints, time}
+  const AUTO_HIDE_MIN = 4;
+  const autoHidden = new Map();
+  let autoHideBadge = null;
 
   // ---------------------------------------------------------------- cấu hình
 
@@ -283,7 +300,141 @@
     if (!features.ads || cosmeticStarted) return;
     cosmeticStarted = true;
     requestCosmetic([], true);
-    if (document.readyState !== "loading") queueTokens(collectTokens(document.documentElement));
+    if (document.readyState !== "loading") {
+      queueTokens(collectTokens(document.documentElement));
+      autoHideHighScore();
+    }
+  }
+
+  // Domain quảng cáo đã biết (con tập của bộ lọc DNR) — chỉ ẩn nếu element/iframe nạp từ domain này.
+  const AD_DOMAINS = new Set([
+    "doubleclick.net", "googlesyndication.com", "googletagservices.com", "securepubads.g.doubleclick.net",
+    "adservice.google.com", "pagead2.googlesyndication.com", "googleads.g.doubleclick.net",
+    "taboola.com", "outbrain.com", "media.net", "mediavine.com", "adnxs.com", "pubmatic.com",
+    "rubiconproject.com", "openx.net", "criteo.com", "adsystem.amazon.com", "amazon-adsystem.com",
+    "exoclick.com", "popads.net", "yldbt.com", "yieldlab.net", "adform.net", "smartadserver.com",
+    "adtechus.com", "adtech.de", "serving-sys.com", "eyewonder.com", "atdmt.com", "atwola.com",
+    "tribalfusion.com", "specificclick.net", "valueclick.com", "fastclick.net", "burstwire.com",
+    "adbrite.com", "advertising.com", "platform.twitter.com", "syndication.twitter.com",
+    "connect.facebook.net", "staticxx.facebook.com", "pixel.facebook.com",
+    "analytics.twitter.com", "t.co", "ads.twitch.tv", "static.ads-twitter.com",
+  ]);
+
+  /** Kiểm tra element (hoặc iframe con) có nạp tài nguyên từ domain quảng cáo không. */
+  function hasAdDomainResource(el) {
+    // 1. Element là iframe có src từ ad domain
+    if (el.tagName === "IFRAME" && el.src) {
+      try { if (AD_DOMAINS.has(new URL(el.src).hostname)) return true; } catch {}
+    }
+    // 2. Element có attribute data-* chứa ad domain
+    for (const attr of el.attributes) {
+      const val = attr.value;
+      if (val && /^https?:/.test(val)) {
+        try { if (AD_DOMAINS.has(new URL(val).hostname)) return true; } catch {}
+      }
+    }
+    // 3. Iframe con
+    for (const iframe of el.querySelectorAll("iframe[src]")) {
+      try { if (AD_DOMAINS.has(new URL(iframe.src).hostname)) return true; } catch {}
+    }
+    // 4. Script/img con từ ad domain
+    for (const node of el.querySelectorAll("script[src], img[src], source[src]")) {
+      try { if (AD_DOMAINS.has(new URL(node.src).hostname)) return true; } catch {}
+    }
+    return false;
+  }
+
+  /** Vai trò ARIA/landmark không được ẩn (sidebar, header, footer, nav...). */
+  const PROTECTED_ROLES = new Set(["navigation", "banner", "complementary", "contentinfo", "search", "main", "region"]);
+  const PROTECTED_TAGS = new Set(["NAV", "HEADER", "FOOTER", "ASIDE", "MAIN"]);
+  function isProtectedLandmark(el) {
+    const role = el.getAttribute("role");
+    if (role && PROTECTED_ROLES.has(role)) return true;
+    if (PROTECTED_TAGS.has(el.tagName)) return true;
+    // ARIA landmark trên tổ tiên
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      const r = n.getAttribute("role");
+      if (r && PROTECTED_ROLES.has(r)) return true;
+      if (PROTECTED_TAGS.has(n.tagName)) return true;
+    }
+    return false;
+  }
+
+  /** Quét trang, tự ẩn ứng viên score ≥ AUTO_HIDE_MIN (heuristic: banner IAB, iframe 3rd-party, ad keyword, z-index cao...).
+   * Chạy định kỳ (30s) để bắt quảng cáo nạp muộn/lazy. Rule auto lưu vào storage (source="auto") → popup quản lý được. */
+  function autoHideHighScore() {
+    if (!features.ads) return;
+    const found = collectCandidates();
+    let hidden = 0;
+    for (const { el, score, hints, rect } of found) {
+      if (score < AUTO_HIDE_MIN) continue;
+      const sel = stableSelector(el);
+      if (autoHidden.has(sel) || listSelectors.has(sel) ||
+          allHideRules().some((r) => r.selector === sel || (r.fallback || []).includes(sel))) continue;
+      // Tránh ẩn khối nội dung chính: bỏ qua nếu chiếm > 70% viewport hoặc là body/main/article.
+      if (rect.width * rect.height > vw * vh * 0.7) continue;
+      if (/^(BODY|MAIN|ARTICLE|SECTION)$/i.test(el.tagName)) continue;
+      // Lớp 1: loại trừ landmark ARIA (nav, sidebar, header, footer, main...).
+      if (isProtectedLandmark(el)) continue;
+      // Lớp 2: yêu cầu có tài nguyên từ domain quảng cáo (iframe, script, img, data-* src).
+      if (!hasAdDomainResource(el)) continue;
+      // Áp dụng: ẩn bằng attribute + selector vào stylesheet.
+      el.setAttribute(HIDDEN_ATTR, "auto");
+      autoHidden.set(sel, { el, score, hints, time: Date.now() });
+      hidden++;
+      // Lưu rule auto vào storage (site scope) để persist và popup quản lý.
+      saveAutoHideRule(sel, hints);
+    }
+    if (hidden) {
+      applyStyle(); // cập nhật stylesheet
+      showAutoHideBadge(hidden);
+    }
+    // Lặp lại sau 30s để bắt quảng cáo nạp muộn.
+    setTimeout(autoHideHighScore, 30000);
+  }
+
+  /** Lưu rule auto-hide vào storage (site scope, source="auto") và cập nhật local để áp ngay. */
+  function saveAutoHideRule(selector, hints) {
+    const rule = {
+      type: "hide",
+      selector,
+      source: "auto",
+      hints: hints.slice(0, 3),
+      time: Date.now(),
+    };
+    browser.storage.local.get(siteStorageKey).then((data) => {
+      const site = data[siteStorageKey] || { hide: [], popupDomains: [], blockDomains: [] };
+      if (!site.hide.some((r) => r.selector === selector && r.source === "auto")) {
+        site.hide.push(rule);
+        browser.storage.local.set({ [siteStorageKey]: site });
+        // Cập nhật local siteRules để applyStyle() dùng ngay (loadConfig() sẽ chạy sau từ listener).
+        siteRules.hide.push(rule);
+        applyStyle();
+      }
+    });
+  }
+
+  /** Badge góc trên phải: "Đã tự ẩn N khối" + nút hoàn tác. */
+  function showAutoHideBadge(count) {
+    if (autoHideBadge) autoHideBadge.remove();
+    autoHideBadge = document.createElement("div");
+    autoHideBadge.setAttribute(OWN_ATTR, "autohide-badge");
+    autoHideBadge.style.cssText = "position:fixed;top:8px;right:8px;z-index:2147483647;background:#333;color:#fff;" +
+      "padding:6px 10px;border-radius:6px;font:13px system-ui;box-shadow:0 2px 8px rgba(0,0,0,.3);";
+    autoHideBadge.innerHTML = `Đã tự ẩn <strong>${count}</strong> khối quảng cáo ` +
+      `<button style="margin-left:8px;background:#ff1744;border:none;color:#fff;border-radius:4px;padding:0 6px;cursor:pointer;">Hoàn tác</button>`;
+    autoHideBadge.querySelector("button").onclick = () => undoAllAutoHidden();
+    document.documentElement.appendChild(autoHideBadge);
+    // Tự mờ sau 8s.
+    setTimeout(() => { if (autoHideBadge) autoHideBadge.style.opacity = "0.6"; }, 8000);
+  }
+
+  /** Hoàn tác tất cả khối tự ẩn. */
+  function undoAllAutoHidden() {
+    for (const { el } of autoHidden.values()) el.removeAttribute(HIDDEN_ATTR);
+    autoHidden.clear();
+    applyStyle();
+    if (autoHideBadge) { autoHideBadge.remove(); autoHideBadge = null; }
   }
 
   // ---------------------------------------------------------------- log chặn
