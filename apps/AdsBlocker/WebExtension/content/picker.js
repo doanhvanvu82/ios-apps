@@ -539,7 +539,7 @@
 
   /** Rule cơ bản theo ô "Mở khoá cuộn": bật thì kèm cờ + selector lớp nền (đứng đầu fallback để không bị cắt khi lưu). */
   const withUnlock = (rule) => (unlockChecked()
-    ? { ...rule, unlockScroll: true, fallback: [...backdropSelectors(current()), ...(rule.fallback || [])] }
+    ? { ...rule, unlockScroll: true, fallback: [...backdropSelectors(current()), ...(Array.isArray(rule.fallback) ? rule.fallback : [])] }
     : rule);
 
   /** Nhãn phạm vi của rule ẩn; chạm để đổi Trang này ↔ Mọi trang (nếu selector đủ điều kiện). */

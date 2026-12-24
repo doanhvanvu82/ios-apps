@@ -781,7 +781,8 @@ async function saveRules(host, rules) {
 /** Rule mọi trang không mang đường dẫn :nth-of-type hay selector dự phòng chỉ đúng ở trang gốc. */
 function toGlobalHide(rule) {
   const { structural, ...rest } = rule;
-  return { ...rest, fallback: (rule.fallback || []).filter((s) => !globalScopeProblem(s)) };
+  return { ...rest, fallback: (Array.isArray(rule.fallback) ? rule.fallback : [])
+    .filter((s) => typeof s === "string" && !globalScopeProblem(s)) };
 }
 
 async function setRuleScope(host, ruleId, scope) {

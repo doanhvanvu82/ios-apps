@@ -101,10 +101,12 @@
   function applyStyle() {
     // Ngoại lệ "bỏ ẩn selector trên trang này" (từ chẩn đoán) gỡ selector khỏi mọi nguồn.
     const unhidden = new Set((siteRules.unhide || []).map((r) => r.selector));
+    // Rule cũ có thể lưu selector/fallback không phải chuỗi (object → CSS "[object Object] {…}") → bỏ.
+    const valid = (s) => typeof s === "string" && s.trim();
     const selectors = features.ads ? [
       ...GENERIC_HIDE, `[${HIDDEN_ATTR}]`, ...(scrollUnlocked() ? [`[${BACKDROP_ATTR}]`] : []), ...listSelectors,
-      ...allHideRules().flatMap((r) => [r.selector, ...(r.fallback || [])]),
-    ].filter((s) => !unhidden.has(s)) : [];
+      ...allHideRules().flatMap((r) => [r.selector, ...(Array.isArray(r.fallback) ? r.fallback : [])]),
+    ].filter((s) => valid(s) && !unhidden.has(s)) : [];
     // Khối đã ẩn theo đường dẫn cấu trúc mang thuộc tính riêng → gỡ khi selector đó được bỏ ẩn.
     unhidden.forEach((s) => queryAll(s).forEach((n) => n.removeAttribute(HIDDEN_ATTR)));
     if (!styleEl) {
@@ -156,8 +158,8 @@
     // Rule global (mọi trang) không dùng đường dẫn cấu trúc: đường dẫn :nth-of-type chỉ đúng ở trang gốc.
     const siteHide = new Set(siteRules.hide);
     for (const rule of allHideRules()) {
-      if (!siteHide.has(rule) || !rule.structural) continue;
-      if ([rule.selector, ...(rule.fallback || [])].some((s) => queryAll(s).length)) continue;
+      if (!siteHide.has(rule) || typeof rule.structural !== "string" || !rule.structural) continue;
+      if ([rule.selector, ...(Array.isArray(rule.fallback) ? rule.fallback : [])].some((s) => typeof s === "string" && queryAll(s).length)) continue;
       if ((siteRules.unhide || []).some((r) => r.selector === rule.structural || r.selector === rule.selector)) continue;
       const nodes = queryAll(rule.structural);
       if (nodes.length !== 1 || nodes[0].hasAttribute(HIDDEN_ATTR)) continue;
@@ -412,7 +414,7 @@
       if (score < AUTO_HIDE_MIN) continue;
       const sel = stableSelector(el);
       if (autoHidden.has(sel) || listSelectors.has(sel) ||
-          allHideRules().some((r) => r.selector === sel || (r.fallback || []).includes(sel))) continue;
+          allHideRules().some((r) => r.selector === sel || (Array.isArray(r.fallback) && r.fallback.includes(sel)))) continue;
       // Tránh ẩn khối nội dung chính: bỏ qua nếu chiếm > 70% viewport hoặc là body/main/article.
       if (rect.width * rect.height > vw * vh * 0.7) continue;
       if (/^(BODY|MAIN|ARTICLE|SECTION)$/i.test(el.tagName)) continue;
@@ -744,7 +746,9 @@
   /** Mọi selector extension đang dùng để ẩn, kèm nguồn — để chẩn đoán biết khối nào bị ẩn bởi rule nào. */
   function appliedSelectors() {
     const fromRules = (rules, source) => rules.flatMap((r) =>
-      [r.selector, ...(r.fallback || [])].map((selector) => ({ selector, source, ruleId: r.id, origin: r.source })));
+      [r.selector, ...(Array.isArray(r.fallback) ? r.fallback : [])]
+        .filter((s) => typeof s === "string" && s)
+        .map((selector) => ({ selector, source, ruleId: r.id, origin: r.source })));
     return [
       ...GENERIC_HIDE.map((selector) => ({ selector, source: "builtin" })),
       ...[...listSelectors].map((selector) => ({ selector, source: "filter" })),
