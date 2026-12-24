@@ -28,6 +28,17 @@ test("parseNetworkRule: bỏ qua rule không hỗ trợ (đường dẫn, regex,
   }
 });
 
+test("parseNetworkRule: rule có path → urlFilterContains, nhưng bỏ hẳn rule path trên domain dịch vụ dùng chung (google.com/log)", async () => {
+  const F = await load();
+  assert.deepEqual(F.parseNetworkRule("||ads.example.com/ad/box.js^$script").condition,
+    { resourceTypes: ["script"], urlFilterContains: "ad/box.js" });
+  // EasyPrivacy: ||google.com/log^$domain=~accounts.google.com — chặn mọi URL google.com chứa "log" (search trắng trang).
+  assert.equal(F.parseNetworkRule("||google.com/log^$domain=~accounts.google.com"), null);
+  assert.equal(F.parseNetworkRule("||googleapis.com/x/log^"), null);
+  assert.equal(F.parseNetworkRule("||gstatic.com/log^"), null);
+  assert.equal(F.parseNetworkRule("||blog.example.com/log^").condition.urlFilterContains, "log");
+});
+
 test("groupNetworkRules: gộp domain cùng điều kiện vào requestDomains, tách khi vượt giới hạn, allow ưu tiên cao hơn", async () => {
   const F = await load();
   const parsed = [

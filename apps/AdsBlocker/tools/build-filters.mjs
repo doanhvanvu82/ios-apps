@@ -92,9 +92,27 @@ export function parseNetworkRule(line) {
   }
   if (types.length) condition.resourceTypes = [...new Set(types)].sort();
   if (excludedTypes.length) condition.excludedResourceTypes = [...new Set(excludedTypes)].sort();
-  // Path đơn giản → urlFilterContains (DNR hỗ trợ từ Safari 15.4)
-  if (path) condition.urlFilterContains = path;
+  // Path đơn giản → urlFilterContains (DNR hỗ trợ từ Safari 15.4).
+  // KHÔNG áp path cho domain dịch vụ dùng chung (google.com, googleapis.com, gstatic.com...):
+  // ||google.com/log^$domain=~accounts.google.com của EasyPrivacy chặn mọi URL google.com chứa "log"
+  // (search gọi async/log, RPC chứa log...) → trang tìm kiếm Google trắng màn hình. Bỏ cả rule (không
+  // chỉ bỏ path: còn lại sẽ thành chặn cả google.com). Chặn cả domain là làm hỏng dịch vụ.
+  if (path) {
+    if (isProtectedDomain(domain)) return null;
+    condition.urlFilterContains = path;
+  }
   return { domain, allow, condition };
+}
+
+// Domain dịch vụ dùng chung (cùng danh sách với rules/validate.js): rule có path trên đó dễ chặn oan.
+const PROTECTED_DOMAINS = [
+  "googleapis.com", "gstatic.com", "google.com", "youtube.com", "ytimg.com", "googleusercontent.com",
+  "cloudflare.com", "cdnjs.cloudflare.com", "jsdelivr.net", "unpkg.com", "jquery.com", "bootstrapcdn.com",
+  "fontawesome.com", "akamaihd.net", "cloudfront.net", "fastly.net", "apple.com", "icloud.com",
+  "microsoft.com", "github.com", "githubusercontent.com", "gmail.com", "google.co", "googlevideo.com",
+];
+function isProtectedDomain(domain) {
+  return PROTECTED_DOMAINS.some((p) => domain === p || domain.endsWith("." + p));
 }
 
 /** Gộp các rule cùng hành động + điều kiện thành rule DNR với requestDomains (≤ DOMAINS_PER_RULE domain/rule).

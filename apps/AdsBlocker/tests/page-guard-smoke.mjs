@@ -78,11 +78,17 @@ const HOSTILE = `<!doctype html><html><body style="margin:0">
   </script>
 </body></html>`;
 
+// Mô phỏng trang tìm kiếm Google: khối kết quả #gsr (id + đường dẫn cấu trúc) chứa nội dung chính.
+const SEARCH = `<!doctype html><html><body style="margin:0"><div id="srp" style="width:100%">
+  <div id="gsr"><div id="search"><div id="rcnt"><div id="main">${"Kết quả tìm kiếm Hà Nội ".repeat(400)}</div></div></div></div>
+</div></body></html>`;
+const SEARCH_RULE = `body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)`;
+
 const PAGES = {
   "https://news.test/a": NEWS, "https://news.test/real": "<p>Nội dung thật</p>",
   "https://ads.adnet.test/landing": "<p>QUẢNG CÁO</p>", "https://ads.adnet.test/l": "<p>QUẢNG CÁO</p>",
   "https://other.test/": "<p>Trang khác</p>", "https://blog.test/b": BLOG, "https://late.test/c": LATE,
-  "https://quiz.test/d": BLOG, "https://hostile.test/e": HOSTILE,
+  "https://quiz.test/d": BLOG, "https://hostile.test/e": HOSTILE, "https://search.test/s": SEARCH,
 };
 
 // Rule đã lưu: ẩn hộp thoại + mở khoá cuộn (như bấm Ẩn trong bảng chọn với ô "Mở khoá cuộn" được tick); rule của
@@ -91,6 +97,9 @@ const BROWSER_STUB = `
   window.__store = {
     "site:blog.test": { hide: [{ id: "1", selector: "div.aab-modal", unlockScroll: true }], popupDomains: [], blockDomains: [] },
     "site:late.test": { hide: [{ id: "2", selector: "div.aab-modal", unlockScroll: true }], popupDomains: [], blockDomains: [] },
+    "site:search.test": { hide: [{ id: "3", selector: "div.never", structural: ${JSON.stringify(SEARCH_RULE)} }], popupDomains: [], blockDomains: [] },
+    // Rule global cũ còn sót structural (dữ liệu storage từ bản trước) — không được ẩn trên mọi trang.
+    "global": { hide: [{ id: "4", selector: "#siteNotice", structural: "body > div:nth-of-type(1)" }], popupDomains: [] },
   };
   window.__sent = [];
   window.__changeListeners = [];
@@ -306,7 +315,14 @@ try {
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`, iso);
     await Promise.race([press(cancel.x, cancel.y), sleep(6000)]);
     assert.equal(await evaluate(`!!document.querySelector("[data-adsblocker=picker]")`, iso), false);
-    assert.equal(await evaluate(`!!document.querySelector("[data-adsblocker=picker]")`, iso), false);
+  });
+
+  await check("rule structural trúng nhầm khối nội dung lớn (vd #gsr của Google search) → không ẩn cả trang", async () => {
+    await open("https://search.test/s");
+    assert.equal(await evaluate(`getComputedStyle(document.getElementById("gsr")).display`), "block");
+    assert.equal(await evaluate(`document.getElementById("gsr").hasAttribute("data-adsblocker-hidden")`), false);
+    // Rule global có structural (dữ liệu cũ) cũng không được ẩn mọi trang.
+    assert.equal(await evaluate(`document.querySelector("#siteNotice, #search").id`), "search");
   });
 } finally {
   chrome.kill();

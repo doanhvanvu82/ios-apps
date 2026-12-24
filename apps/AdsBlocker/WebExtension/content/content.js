@@ -24,14 +24,15 @@
   window.addEventListener("resize", () => { vw = window.innerWidth; vh = window.innerHeight; });
 
   // Quảng cáo phổ biến, selector đủ đặc thù để ẩn mọi nơi.
+  // Từ khoá chung ([id^='ad_'], [class*='_ad_'], [id*='google_ads']…) đã bị bỏ: trúng class/id nội dung
+  // (Google search có id/class chứa "ad_", làm trắng trang kết quả). Chỉ giữ pattern đặc thù theo tên khung/domain.
   const GENERIC_HIDE = [
     "ins.adsbygoogle", ".adsbygoogle", "[id^='div-gpt-ad']", "[id^='google_ads_iframe']",
     "iframe[src*='doubleclick.net']", "iframe[src*='googlesyndication.com']", "[data-ad-slot]",
     "[id^='taboola-']", ".OUTBRAIN", "iframe[src*='exoclick.com']", "iframe[src*='popads.net']",
     // Khung đặt quảng cáo phổ biến (Google Ad Manager, Taboola, Outbrain, Media.net, Ezoic, PubMatic, OpenX...).
     "iframe[src*='googletagservices.com']", "iframe[src*='securepubads.g.doubleclick.net']",
-    "iframe[src*='adservice.google.com']", "[id*='google_ads']", "[class*='adsbygoogle']",
-    "[id^='ad_']", "[class^='ad_']", "[id*='_ad_']", "[class*='_ad_']",
+    "iframe[src*='adservice.google.com']",
     "iframe[src*='taboola.com']", "iframe[src*='outbrain.com']", "[id^='taboola-']", ".OUTBRAIN",
     "iframe[src*='media.net']", "iframe[src*='mediavine.com']", "iframe[src*='adnxs.com']",
     "iframe[src*='pubmatic.com']", "iframe[src*='rubiconproject.com']", "iframe[src*='openx.net']",
@@ -62,13 +63,19 @@
 
   // ---------------------------------------------------------------- cấu hình
 
-  async function loadConfig() {
+  async   function loadConfig() {
     const { aliases, features: stored } = await browser.storage.local.get(["aliases", "features"]);
     features = { ads: true, tracking: true, youtube: true, ...(stored || {}) };
     siteStorageKey = "site:" + resolveSite(siteKey(HOST), aliases);
     const data = await browser.storage.local.get([siteStorageKey, "global"]);
     siteRules = { hide: [], popupDomains: [], blockDomains: [], ...(data[siteStorageKey] || {}) };
     globalRules = { hide: [], popupDomains: [], ...(data.global || {}) };
+    // Rule auto lưu ở bản cũ có thể đã trúng khối kết quả trên domain dịch vụ (Google search #gsr):
+    // bỏ rule auto khi đang ở domain bảo vệ (không sửa storage để người dùng tự xoá trong popup).
+    if (isSkipAutoDomain()) {
+      siteRules.hide = siteRules.hide.filter((r) => r.source !== "auto");
+      globalRules.hide = globalRules.hide.filter((r) => r.source !== "auto");
+    }
     applyConfig();
     startCosmetic();
   }
@@ -122,17 +129,45 @@
   /**
    * Rule tự chọn lưu thêm đường dẫn :nth-of-type — chỉ dùng khi mọi selector CSS của rule không còn trúng
    * (trang đổi class). Đường dẫn cấu trúc dễ trúng nhầm khi bố cục đổi, nên chỉ ẩn khi trúng đúng 1 khối nhỏ.
+   * Thêm chặn khối chứa nhiều nội dung trang (vd #gsr của Google search chứa cả #search) — đường dẫn
+   * cấu trúc của trang khác trúng nhầm => ẩn cả trang trắng màn hình (gặp thật 24/12 trên Google search).
    */
+  const STRUCTURAL_MAX_TEXT_RATIO = 0.15;
+  const TEXT_SAMPLE_LIMIT = 4000;
+  function structuralUnsafe(node) {
+    if (/^(BODY|MAIN|ARTICLE)$/i.test(node.tagName) || node.id === "search" || node.id === "gsr" || node.id === "rcnt") {
+      return true;
+    }
+    if (node.querySelector("[id^='search'], [role='main'], #gsr, #rcnt, #center_col")) return true;
+    // Đếm text chữ cái (bỏ style/script) — khối nội dung chính thường dài hơn nhiều so với khối quảng cáo.
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let chars = 0;
+    for (let t = walker.nextNode(), seen = 0; t && seen < TEXT_SAMPLE_LIMIT; seen++) {
+      const parent = t.parentElement;
+      if (parent && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(parent.tagName)) chars += t.textContent.trim().length;
+      t = walker.nextNode();
+    }
+    const total = document.body.innerText.trim().length || 1;
+    return chars / total > STRUCTURAL_MAX_TEXT_RATIO;
+  }
+
   function applyStructural() {
     if (!features.ads || !document.body) return;
+    // Rule global (mọi trang) không dùng đường dẫn cấu trúc: đường dẫn :nth-of-type chỉ đúng ở trang gốc.
+    const siteHide = new Set(siteRules.hide);
     for (const rule of allHideRules()) {
-      if (!rule.structural || [rule.selector, ...(rule.fallback || [])].some((s) => queryAll(s).length)) continue;
+      if (!siteHide.has(rule) || !rule.structural) continue;
+      if ([rule.selector, ...(rule.fallback || [])].some((s) => queryAll(s).length)) continue;
       if ((siteRules.unhide || []).some((r) => r.selector === rule.structural || r.selector === rule.selector)) continue;
       const nodes = queryAll(rule.structural);
       if (nodes.length !== 1 || nodes[0].hasAttribute(HIDDEN_ATTR)) continue;
-      const r = nodes[0].getBoundingClientRect();
+      const node = nodes[0];
+      const r = node.getBoundingClientRect();
       // Hộp thoại phủ cả màn hình (rule mở khoá cuộn) lớn hơn giới hạn diện tích của khối quảng cáo thường.
-      if (rule.unlockScroll || (r.width * r.height) / pageArea() <= MAX_AREA_RATIO) nodes[0].setAttribute(HIDDEN_ATTR, "");
+      if (rule.unlockScroll || (r.width * r.height) / pageArea() <= MAX_AREA_RATIO) {
+        if (!rule.unlockScroll && structuralUnsafe(node)) continue;
+        node.setAttribute(HIDDEN_ATTR, "");
+      }
     }
   }
 
@@ -361,9 +396,16 @@
   }
 
   /** Quét trang, tự ẩn ứng viên score ≥ AUTO_HIDE_MIN (heuristic: banner IAB, iframe 3rd-party, ad keyword, z-index cao...).
-   * Chạy định kỳ (30s) để bắt quảng cáo nạp muộn/lazy. Rule auto lưu vào storage (source="auto") → popup quản lý được. */
+   * Chạy định kỳ (30s) để bắt quảng cáo nạp muộn/lazy. Rule auto lưu vào storage (source="auto") → popup quản lý được.
+   * Không chạy trên domain dịch vụ dùng chung (google.com, youtube.com, bing.com...): heuristic hay trúng
+   * khối kết quả (đã ẩn nhầm #gsr của Google search). */
+  const AUTO_HIDE_SKIP_DOMAINS = ["google.com", "googleusercontent.com", "googleapis.com", "gstatic.com",
+    "googlevideo.com", "googlesyndication.com", "googletagmanager.com", "doubleclick.net", "bing.com", "youtube.com",
+    "facebook.com", "apple.com", "icloud.com", "microsoft.com", "github.com", "cloudflare.com"];
+  const isSkipAutoDomain = () => AUTO_HIDE_SKIP_DOMAINS.some((d) => HOST === d || HOST.endsWith("." + d));
   function autoHideHighScore() {
     if (!features.ads) return;
+    if (isSkipAutoDomain()) return;
     const found = collectCandidates();
     let hidden = 0;
     for (const { el, score, hints, rect } of found) {
@@ -378,6 +420,8 @@
       if (isProtectedLandmark(el)) continue;
       // Lớp 2: yêu cầu có tài nguyên từ domain quảng cáo (iframe, script, img, data-* src).
       if (!hasAdDomainResource(el)) continue;
+      // Lớp 3: khối chứa nhiều nội dung trang (chứa #search/#main/#rcnt hoặc > 30% text trang) → không ẩn.
+      if (structuralUnsafe(el)) continue;
       // Áp dụng: ẩn bằng attribute + selector vào stylesheet.
       el.setAttribute(HIDDEN_ATTR, "auto");
       autoHidden.set(sel, { el, score, hints, time: Date.now() });
