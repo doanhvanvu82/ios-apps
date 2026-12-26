@@ -5,7 +5,7 @@ lỗi JS, request lỗi, RAM tiến trình web. Kết quả: <out>/report.md + m
 
   tools/gamehub-harness/run.py [thư-mục-game ...] [--wait 45] [--out DIR] [--headed]
 
-Không truyền game → mọi game trong ~/Documents/Game/{1-ChoiDungTrucTiep,2-DaBuildLai}.
+Không truyền game → mọi game trong ~/Documents/Game/1-ChoiDungTrucTiep.
 Cần: pip playwright + `python3 -m playwright install webkit` (xem README.md cùng thư mục).
 """
 import argparse
@@ -26,11 +26,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, ".build", "release", "gamehub-harness")
 REPO = os.path.abspath(os.path.join(HERE, "../../../.."))
-GAME_ROOTS = [os.path.expanduser("~/Documents/Game/1-ChoiDungTrucTiep"),
-              os.path.expanduser("~/Documents/Game/2-DaBuildLai"),
-              os.path.expanduser("~/Documents/Game/2-DaBuildLai/DaChoiDuoc"),
-              os.path.expanduser("~/Documents/Game/2-DaBuildLai/ChuaChoiDuoc")]
-GROUP_DIRS = {"DaChoiDuoc", "ChuaChoiDuoc"}  # nhóm con của 2-DaBuildLai, không phải game
+GAME_ROOTS = [os.path.expanduser("~/Documents/Game/1-ChoiDungTrucTiep")]
 # WebKit treo 100% CPU khi fontconfig phải xét hàng nghìn font của máy → chỉ cho vài bộ font.
 FONTS_CONF = os.path.join(HERE, "fonts.conf")
 
@@ -356,7 +352,7 @@ def main():
         return 0
 
     games = args.games or sorted(d for root in GAME_ROOTS for d in glob.glob(os.path.join(root, "*"))
-                                 if os.path.isdir(d) and os.path.basename(d) not in GROUP_DIRS)
+                                 if os.path.isdir(d))
     build()
     os.makedirs(args.out, exist_ok=True)
     results = []

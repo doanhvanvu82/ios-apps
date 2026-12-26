@@ -7,7 +7,7 @@ Playwright** (cùng nhân Safari, bản 27.2) giả lập iPhone ngang, chèn c�
 request lỗi, RAM tiến trình web.
 
 ```bash
-apps/GameHub/tools/gamehub-harness/run.py                       # mọi game trong ~/Documents/Game/{1-ChoiDungTrucTiep,2-DaBuildLai}
+apps/GameHub/tools/gamehub-harness/run.py                       # mọi game trong ~/Documents/Game/1-ChoiDungTrucTiep
 apps/GameHub/tools/gamehub-harness/run.py <thư-mục-game> --wait 30
 # → .state/harness/<thời-gian>/report.md + <game>/{t005.png…, after-input.png, console.log, server.log, result.json}
 ```

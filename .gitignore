@@ -12,9 +12,6 @@ Package.resolved
 __pycache__/
 *.pyc
 
-# --- Dữ liệu build game: 21 GB, tự sinh bằng apps/GameHub/tools/build_all.sh ---
-apps/GameHub/workspace/
-
 # --- Công cụ nặng, tải riêng (xem README) ---
 toolkit/xtool.AppImage
 toolkit/xtool-src/

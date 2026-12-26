@@ -36,13 +36,6 @@ enum PageScripts {
         // theo kích thước sai → tràn màn. viewport-fit=cover: dùng cả vùng tai thỏ
         // (màn ngang ~2.17:1 rộng hơn game 16:9/4:3 nên tai thỏ rơi vào dải đen).
         scripts.append(Script(source: viewport(fitStage: engine == .genericWeb), mainFrameOnly: true))
-        // Unity WebGL: game gọi Screen.SetResolution (vd 1280x720) → Unity khoá buffer canvas ở cỡ đó,
-        // không theo kích thước hiển thị nữa → khung hình bị cắt/tràn trên màn ngang ~2.17:1.
-        // Giữ buffer = kích thước CSS × devicePixelRatio, đúng cỡ Unity tự đặt; thấp hơn thì Unity vẫn
-        // dựng theo cỡ đầy đủ rồi bị cắt, game hiện phóng to một góc.
-        if engine == .unityWebGL, ProcessInfo.processInfo.environment["GAMEHUB_NO_CANVAS_SYNC"] != "1" {
-            scripts.append(Script(source: unityCanvasSync, mainFrameOnly: true))
-        }
         // Đếm phím ảo thực sự tới trang (listener capture ở window chạy trước
         // mọi listener của game) — "Kiểm tra game" dùng số này thay cho
         // document.hasFocus(): bấm nút native của app luôn làm trang mất focus,
@@ -225,19 +218,6 @@ enum PageScripts {
         })();
         """
     }
-
-    private static let unityCanvasSync = """
-        (function() {
-          var sync = function() {
-            var c = document.querySelector('#unity-canvas');
-            if (!c) return;
-            var d = window.devicePixelRatio || 1, r = c.getBoundingClientRect(), w = Math.round(r.width * d), h = Math.round(r.height * d);
-            if (w > 0 && h > 0 && (c.width !== w || c.height !== h)) { c.width = w; c.height = h; }
-          };
-          setInterval(sync, 500);
-          window.addEventListener('resize', sync);
-        })();
-        """
 
     private static let virtualKeyCounter = """
         (function() {

@@ -21,6 +21,3 @@ DerivedData/
 .idea/
 *.swp
 *.swo
-
-# --- Workspace data (21 GB, tự sinh bằng tools/build_all.sh) ---
-workspace/

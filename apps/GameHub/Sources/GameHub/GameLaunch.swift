@@ -57,9 +57,6 @@ struct GameLaunch {
                 AppLog.error("Ren'Py: \(error.localizedDescription)")
                 throw Failure.renpy(error.localizedDescription)
             }
-        case .unityWebGL:
-            // Inject scripts to handle common Unity WebGL issues on iOS/WebKit
-            UnityWebGLPatch.apply(to: root, gameDir: effectiveDir, title: title)
         default:
             break
         }

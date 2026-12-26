@@ -100,7 +100,7 @@ final class LocalWebServer {
         "zip": "application/zip",
         "atlas": "text/plain; charset=utf-8",
         "fnt": "application/octet-stream",
-        "dat": "application/octet-stream",   // Unity AssetBundle (.dat)
+        "dat": "application/octet-stream",
         "pck": "application/octet-stream",   // Godot pack
         "xp3": "application/octet-stream",   // KiriKiri archive
     ]
@@ -261,14 +261,6 @@ final class LocalWebServer {
         var cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
         if cleanPath.isEmpty || path.hasSuffix("/") { cleanPath += "index.html" }
 
-        // Game PC đã được vá để đọc StreamingAssets qua "/gamehub-sa/…" (FS ảo của
-        // tools/unity_lazyfs.js). Nhưng AssetBundle.LoadFromFile trên WebGL do Unity tự tải
-        // bằng XHR theo URL, không qua FS ảo → trả luôn nội dung StreamingAssets cho đường dẫn này.
-        let lazyPrefix = "gamehub-sa/"
-        if cleanPath.hasPrefix(lazyPrefix) {
-            cleanPath = "StreamingAssets/" + cleanPath.dropFirst(lazyPrefix.count)
-        }
-
         // HTML sinh động (runtime Godot/KiriKiri/Ruffle cần config riêng theo game).
         // Phải kèm COOP/COEP: trang chính thiếu chúng thì không cross-origin
         // isolated → mất SharedArrayBuffer → runtime đa luồng (Godot 4,
@@ -284,10 +276,9 @@ final class LocalWebServer {
         var contentEncoding: String?
 
         if source == nil {
-            // Unity WebGL (Unity 6) chỉ xuất bản nén sẵn: `<name>.data.br`,
-            // `<name>.wasm.br`, `<name>.framework.js.br`… Loader yêu cầu tên
-            // file KHÔNG có đuôi nén, nên server phải tự tìm bản nén và trả
-            // kèm header `Content-Encoding` để trình duyệt giải nén.
+            // Game web nén sẵn: `<name>.data.br`, `<name>.wasm.br`… Loader yêu cầu
+            // tên file KHÔNG có đuôi nén, nên server tự tìm bản nén và trả kèm
+            // header `Content-Encoding` để trình duyệt giải nén.
             if let brSource = root.source(for: cleanPath + ".br") {
                 source = brSource
                 contentEncoding = "br"

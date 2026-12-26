@@ -28,7 +28,7 @@ không giới hạn số app / App ID như Apple ID miễn phí). Không làm đ
 └── mods/<Mod>/              — mod IPA có sẵn (tiêm dylib), pipeline riêng
 ```
 
-App hiện có: `apps/GameHub` (chơi game PC trên iPhone; dữ liệu build game nằm trong `apps/GameHub/workspace/`),
+App hiện có: `apps/GameHub` (chơi game PC trên iPhone — chỉ game chơi được trực tiếp, không build lại),
 `apps/AdsBlocker` (Safari Web Extension chặn quảng cáo),
 `apps/Mangalate` (Safari Web Extension dịch truyện tranh: Vision OCR trên máy, chỉ gửi text lên Gemini, dán bản dịch
 đè lên bong bóng thoại),

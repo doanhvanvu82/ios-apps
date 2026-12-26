@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Phân loại game trong ~/Documents/Game vào 4 nhóm:
+Phân loại game trong ~/Documents/Game vào 2 nhóm:
 
     1-ChoiDungTrucTiep/   — chạy được ngay (RPG Maker, TyranoBuilder, HTML5,
                             Godot/KiriKiri/Flash/Ren'Py 8.3 bản gốc nhờ runtime
                             trong app, game NW.js đóng gói trong .exe)
-    2-DaBuildLai/         — bản web ĐÃ build xong (output của tools/build_all.sh)
-    2-CanBuildLai/        — cần build lại (Unity Mono, Ren'Py khác 8.3, NSIS-Godot…)
-    3-ChuaChoiDuoc/       — chưa chơi được (Unity IL2CPP, GameMaker, BGI…)
+    3-ChuaChoiDuoc/       — chưa chơi được (Unity, GameMaker, BGI…)
+
+Không còn nhóm "cần build lại": app chỉ chơi game chơi được trực tiếp.
 
 Dùng:
     python3 tools/organize_games.py              # xem kế hoạch (mặc định)
@@ -18,7 +18,6 @@ Nguyên tắc:
   • Game mới thả vào `~/Documents/Game/` (gốc) → sẽ tự được phân loại.
   • Game đã nằm trong nhóm → giữ nguyên, trừ khi detector đổi kết luận
     (ví dụ bạn nâng cấp detector) thì sẽ được chuyển sang nhóm đúng.
-  • `2-DaBuildLai/` KHÔNG bị đụng tới: đó là output build, không phải game gốc.
   • Không bao giờ xoá game.
 """
 import glob
@@ -38,12 +37,9 @@ GAMES_DIR = os.path.expanduser("~/Documents/Game")
 APPLY = "--apply" in sys.argv
 STATUS = "--status" in sys.argv
 
-# 2-DaBuildLai là OUTPUT của build — chỉ liệt kê, không phân loại lại.
-BUILT_GROUP = "2-DaBuildLai"
-BUILT_SUBGROUPS = {"DaChoiDuoc": "DaChoiDuoc — đã test, chơi ổn định",
-                   "ChuaChoiDuoc": "ChuaChoiDuoc — đã test, còn lỗi"}
-GROUPS = ("1-ChoiDungTrucTiep", "2-DaBuildLai", "2-CanBuildLai", "3-ChuaChoiDuoc")
+GROUPS = ("1-ChoiDungTrucTiep", "3-ChuaChoiDuoc")
 GROUP_PREFIX = ("1-", "2-", "3-")
+
 
 def ensure_detector():
     """Build detector-cli nếu chưa có hoặc mã nhận diện của app mới hơn."""
@@ -69,197 +65,32 @@ def detect_all(paths):
     return {r["path"]: r for r in rows}
 
 
-def has_real_mono_assembly(path):
-    """Game IL2CPP nhưng còn giữ bản Mono gốc (Managed/Assembly-CSharp.dll).
-
-    Dev thường build Mono trước rồi mới đổi sang IL2CPP, và quên dọn thư mục
-    backup (`*_BackUpThisFolder*`). Bản Mono đó **có IL thật** → decompile được
-    → build lại WebGL được.
-    """
-    for dp, dn, fn in os.walk(path):
-        depth = dp.count(os.sep) - path.count(os.sep)
-        if depth > 4:
-            dn[:] = []
-            continue
-        if os.path.basename(dp) != "Managed":
-            continue
-        if "Assembly-CSharp.dll" not in fn:
-            continue
-        # BepInEx interop là proxy → không có logic
-        if "BepInEx" in dp or "interop" in dp.lower():
-            continue
-        return True
-    return False
-
-
-def has_flash_swf(path):
-    """Có file .swf (Adobe Flash) → chạy được bằng Ruffle."""
-    n = 0
-    for dp, dn, fn in os.walk(path):
-        for f in fn:
-            if f.lower().endswith(".swf"):
-                n += 1
-                if n >= 2:
-                    return True
-    return False
-
-
-def is_nsis_with_godot_pck(path):
-    """Installer NSIS (.exe lớn) chứa file `pck` của Godot.
-
-    7-Zip đọc được cấu trúc NSIS → lấy được `pck` → export HTML5 được.
-    """
-    import subprocess
-    for dp, dn, fn in os.walk(path):
-        for f in fn:
-            if not f.lower().endswith(".exe"):
-                continue
-            p = os.path.join(dp, f)
-            try:
-                if os.path.getsize(p) < 50 * 1024 * 1024:
-                    continue
-            except OSError:
-                continue
-            try:
-                out = subprocess.run(["7z", "l", p], capture_output=True, timeout=90).stdout
-            except Exception:
-                continue
-            if b"\tpck" in out or b" pck" in out:
-                return True
-    return False
-
-
-def kirikiri_variant(path):
-    """→ 'kirikiroid2' | 'eairpg' | 'bgi' | None
-
-    Runtime `kirikiroid2-web` chỉ chạy được engine **KiriKiri2** (archive `.xp3`).
-    - EAIRPG dùng đuôi `.eog` và file `qSavedata.dat`
-    - BGI/Ethornell dùng `ExHIBIT.*`, `RESIDENT.*` và thư mục `res/`
-    """
-    xp3 = eog = exhibit = False
-    for dp, dn, fn in os.walk(path):
-        if dp.count(os.sep) - path.count(os.sep) > 3:
-            dn[:] = []
-            continue
-        for f in fn:
-            low = f.lower()
-            if low.endswith(".xp3"):
-                xp3 = True
-            elif low.endswith(".eog") or low.startswith("qsavedata"):
-                eog = True
-            elif low.startswith("exhibit") or low.startswith("resident."):
-                exhibit = True
-    if exhibit:
-        return "bgi"
-    if xp3:
-        return "kirikiroid2"
-    if eog:
-        return "eairpg"
-    return None
-
-
-PLAYABLE_REASONS = {
-    "godotNative": "Godot gốc (.pck rời hoặc nhúng trong .exe) — runtime Godot web trong app",
-    "kirikiNative": "KiriKiri2 .xp3 gốc — kirikiroid2-web trong app chạy qua WebDAV",
-    "flashNative": "Flash .swf gốc — Ruffle trong app chạy được",
-    "renpyNative": "Ren'Py 8.3 bản PC — runtime web Ren'Py trong app",
-}
-
-
-def classify(path, row):
+def classify(row):
     """→ (nhóm, engine, lý do). `row`: kết quả detector-cli của `path`."""
     if row is None:
         return "3-ChuaChoiDuoc", "unknown", "detector-cli không trả kết quả"
     eng = row["engine"]
-
     if row["playable"]:
-        reason = PLAYABLE_REASONS.get(eng, "chạy được ngay")
+        reason = "chạy được ngay"
         if row["packed"]:
             reason += " (đóng gói .asar / zip trong .exe)"
         return "1-ChoiDungTrucTiep", eng, reason
-
-    if eng == "renpyOtherVersion":
-        # Khác phiên bản runtime trong app → build bản web (tools/renpy_batch_build.sh).
-        return "2-CanBuildLai", eng, "Ren'Py khác 8.3 — build bản web bằng tools/renpy_batch_build.sh"
-
-    if eng == "unityWindows":
-        return "2-CanBuildLai", "unityMono", "Unity Mono — build WebGL được"
-
-    if eng == "unityIL2CPP":
-        if has_real_mono_assembly(path):
-            return "2-CanBuildLai", "unityIL2CPP+mono", "Unity IL2CPP nhưng còn bản Mono gốc → dựng lại được"
-        return "3-ChuaChoiDuoc", eng, row["reason"]
-
-    if eng == "adobeAIR":
-        # AIR thực chất chỉ là container SWF → Ruffle chạy được
-        if has_flash_swf(path):
-            return "2-CanBuildLai", "adobeAIR→flash", "Adobe AIR (chứa .swf) — chạy được bằng Ruffle"
-        return "3-ChuaChoiDuoc", "adobeAIR", "Adobe AIR — runtime đã ngừng hoạt động"
-
-    if eng == "flashSWF":
-        if has_flash_swf(path):
-            return "2-CanBuildLai", "flashSWF", "Flash .swf — chạy được bằng Ruffle"
-        return "3-ChuaChoiDuoc", "flashSWF", "Flash SWF — không đủ file .swf"
-
-    if eng == "unknown":
-        # Installer NSIS chứa pck của Godot
-        if is_nsis_with_godot_pck(path):
-            return "2-CanBuildLai", "godot-nsis", "Installer NSIS chứa Godot .pck — export HTML5 được"
-        return "3-ChuaChoiDuoc", "unknown", "không nhận diện được engine (thiếu file game)"
-
-    if eng in ("kirikiri", "godot", "exhibit"):
-        # Game EAIRPG/BGI có thể chứa file `.pck` (voice pack) → detector nhận nhầm
-        # là Godot. Kiểm tra lại trước.
-        variant = kirikiri_variant(path)
-        if variant == "kirikiroid2":
-            return "2-CanBuildLai", "kirikiroid2", "KiriKiri2 (.xp3) — runtime kirikiroid2-web chạy được"
-        if variant == "eairpg":
-            return "3-ChuaChoiDuoc", "eairpg", "EAIRPG (.eog) — runtime kirikiroid2-web không hỗ trợ"
-        if variant == "bgi":
-            return "3-ChuaChoiDuoc", "bgi", "BGI/Ethornell (ExHIBIT) — chưa có runtime web"
-        if eng == "godot":
-            return "2-CanBuildLai", "godot", "Godot — export HTML5 được"
-        if eng == "exhibit":
-            return "3-ChuaChoiDuoc", eng, row["reason"]
-        return "3-ChuaChoiDuoc", "kirikiri?", "không xác định được biến thể KiriKiri"
-
-    return "3-ChuaChoiDuoc", eng, row["reason"] or "chưa có pipeline"
+    return "3-ChuaChoiDuoc", eng, row["reason"] or "chưa có runtime"
 
 
 def scan():
-    """→ (mọi game, thay đổi cần làm)
+    """→ mọi game, thay đổi cần làm
 
     Mỗi game: {"name", "path", "current", "target", "eng", "reason", "is_new"}
     """
     games = []
-    pending = []  # (path, dict game) cần phân loại
+    pending = []
     for entry in sorted(os.listdir(GAMES_DIR)):
         p = os.path.join(GAMES_DIR, entry)
         if not os.path.isdir(p):
             continue
 
         if entry.startswith(GROUP_PREFIX):
-            if entry == BUILT_GROUP:
-                # Output của build_all.sh — chỉ liệt kê, KHÔNG phân loại lại
-                # (detector sẽ nhìn thấy index.html và tưởng là game web gốc).
-                # Nhóm con sau khi test trên harness: DaChoiDuoc / ChuaChoiDuoc; game ở gốc = chưa test.
-                built = []
-                for sub in sorted(os.listdir(p)):
-                    sp = os.path.join(p, sub)
-                    if sub in BUILT_SUBGROUPS:
-                        built += [(BUILT_SUBGROUPS[sub], x, os.path.join(sp, x)) for x in sorted(os.listdir(sp))]
-                    else:
-                        built.append(("builtWeb — chưa test", sub, sp))
-                for eng, sub, sp in built:
-                    if not os.path.isdir(sp):
-                        continue
-                    games.append({
-                        "name": sub, "path": sp, "current": entry,
-                        "target": entry, "eng": eng,
-                        "reason": "bản web đã build — output của tools/build_all.sh",
-                        "is_new": False,
-                    })
-                continue
             # Thư mục nhóm → game nằm bên trong
             for sub in sorted(os.listdir(p)):
                 sp = os.path.join(p, sub)
@@ -276,7 +107,7 @@ def scan():
 
     rows = detect_all([g["path"] for g in pending])
     for g in pending:
-        g["target"], g["eng"], g["reason"] = classify(g["path"], rows.get(g["path"]))
+        g["target"], g["eng"], g["reason"] = classify(rows.get(g["path"]))
     return games
 
 

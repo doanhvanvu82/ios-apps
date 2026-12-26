@@ -6,7 +6,6 @@ enum EngineKind: String, Codable, CaseIterable {
     case renpyWeb          // Ren'Py build for web (index.html + renpy.js / thư mục renpy/)
     case rpgMakerMV        // RPG Maker MV/MZ (www/ hoặc index.html + js/rpg_*.js)
     case tyranoBuilder     // TyranoBuilder (NW.js/Electron, thường trong app.asar)
-    case unityWebGL        // Unity WebGL build (Build/*.loader.js + TemplateData/)
     case godotWebGL        // Godot WebGL build (index.html + index.wasm + index.pck)
     case kirikiWeb         // KiriKiri2 qua runtime kirikiroid2-web (index.wasm + game.zip)
     case flashWeb          // Flash .swf qua Ruffle (index.html + ruffle.js + *.swf)
@@ -17,6 +16,7 @@ enum EngineKind: String, Codable, CaseIterable {
     case genericWeb        // HTML5 generic (index.html + js/ hoặc assets/)
 
     // --- Đã nhận diện được nhưng chưa hỗ trợ trên iOS ---
+    case unityWebGL        // Unity WebGL: bỏ hỗ trợ — giữ case để đọc cache libary.json cũ
     case unityWindows      // Unity build cho Windows (Mono hoặc IL2CPP)
     case renpyNative       // Ren'Py bản desktop (game/ + renpy/ + .exe)
     case kirikiri          // KiriKiri / EAIRPG (KAG)
@@ -74,7 +74,7 @@ enum EngineKind: String, Codable, CaseIterable {
     /// Game có thể chơi trực tiếp trên iOS.
     var isPlayable: Bool {
         switch self {
-        case .renpyWeb, .rpgMakerMV, .tyranoBuilder, .unityWebGL, .godotWebGL,
+        case .renpyWeb, .rpgMakerMV, .tyranoBuilder, .godotWebGL,
              .kirikiWeb, .flashWeb, .genericWeb,
              .godotNative, .kirikiNative, .flashNative, .renpyNative:
             return true
@@ -86,8 +86,10 @@ enum EngineKind: String, Codable, CaseIterable {
     /// Giải thích ngắn gọn vì sao engine này chưa chơi được trong app này.
     var unsupportedReason: String? {
         switch self {
+        case .unityWebGL:
+            return "Unity WebGL không còn được hỗ trợ trong app."
         case .unityWindows:
-            return "Unity bản Mono cho Windows: không có runtime Unity nào trên iOS chạy được. Cần xuất project (tools/unity_extract.sh) và build WebGL trên máy tính."
+            return "Unity bản Mono cho Windows: không có runtime Unity nào trên iOS chạy được."
         case .unityIL2CPP:
             return "Unity IL2CPP: logic game đã biên dịch thành mã máy Windows (GameAssembly.dll), không chạy được trên iOS và không xuất lại project được."
         case .unrealEngine:
@@ -109,7 +111,7 @@ enum EngineKind: String, Codable, CaseIterable {
         case .gameMaker:
             return "GameMaker native export không chạy được trên iOS; cần bản HTML5."
         case .unknown:
-            return "Không tìm thấy index.html — game có thể không phải bản web."
+            return "Không nhận diện được engine — không có runtime nào trên iOS chơi được."
         default:
             return nil
         }
@@ -182,15 +184,6 @@ enum EngineDetector {
             return DetectedGame(
                 folderName: gameDir.lastPathComponent,
                 engine: .tyranoBuilder,
-                entryPath: relativeEntry(gameDir, entry),
-                isAsar: false
-            )
-        }
-
-        if let entry = findEntryWhere(gameDir, depth: 3, predicate: isUnityWebGL) {
-            return DetectedGame(
-                folderName: gameDir.lastPathComponent,
-                engine: .unityWebGL,
                 entryPath: relativeEntry(gameDir, entry),
                 isAsar: false
             )
@@ -391,17 +384,6 @@ enum EngineDetector {
         return directoryExists(dir, "tyrano")
             || hasFile(dir, "tyrano/tyrano.js")
             || hasFile(dir, "tyrano/tyrano.js")
-    }
-
-    /// Unity WebGL: index.html + thư mục `Build/` (chứa *.loader.js) và/hoặc `TemplateData/`
-    private static func isUnityWebGL(_ dir: URL) -> Bool {
-        guard hasFile(dir, "index.html") else { return false }
-        if directoryExists(dir, "TemplateData") { return true }
-        guard directoryExists(dir, "Build") else { return false }
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            atPath: dir.appendingPathComponent("Build").path
-        ) else { return false }
-        return items.contains { $0.hasSuffix(".loader.js") }
     }
 
     /// KiriKiri2 (runtime kirikiroid2-web): index.html + index.wasm + game.zip
