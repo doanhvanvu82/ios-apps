@@ -36,6 +36,9 @@ struct GameWebView: UIViewRepresentable {
     var onWebViewReady: ((WKWebView) -> Void)?
     /// Trang chính load xong (`didFinish`) — GamePlayView ẩn màn khởi động.
     var onPageLoaded: (() -> Void)?
+    /// WebKit giết tiến trình web (hết RAM) rồi tự nạp lại trang — báo cho
+    /// GamePlayView để giữ trạng thái đang chơi (không coi như mở game mới).
+    var onWebProcessTerminated: (() -> Void)?
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -57,6 +60,8 @@ struct GameWebView: UIViewRepresentable {
         config.defaultWebpagePreferences = preferences
 
         let webview = WKWebView(frame: .zero, configuration: config)
+        // Cho phép Web Inspector (iphone-control web_targets/web_eval) đọc/chạy JS trong game.
+        webview.isInspectable = true
         webview.navigationDelegate = context.coordinator
         webview.scrollView.isScrollEnabled = false          // game tự xử lý touch
         // Trang chiếm trọn màn hình (không chừa safe area) — engine tự đóng khung
@@ -73,12 +78,14 @@ struct GameWebView: UIViewRepresentable {
         webview.load(URLRequest(url: url))
         context.coordinator.webView = webview
         context.coordinator.onPageLoaded = onPageLoaded
+        context.coordinator.onWebProcessTerminated = onWebProcessTerminated
         onWebViewReady?(webview)
         return webview
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onPageLoaded = onPageLoaded
+        context.coordinator.onWebProcessTerminated = onWebProcessTerminated
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
@@ -91,6 +98,7 @@ struct GameWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         weak var webView: WKWebView?
         var onPageLoaded: (() -> Void)?
+        var onWebProcessTerminated: (() -> Void)?
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
@@ -137,11 +145,14 @@ struct GameWebView: UIViewRepresentable {
             onPageLoaded?()
         }
 
-        /// ⚠️ WebKit giết tiến trình web khi vượt giới hạn RAM → trang reload
-        /// và game mất tiến trình. Đây là nguyên nhân khả dĩ nhất với game
-        /// Godot có .pck hàng trăm MB (nạp hết vào RAM của trang).
+        /// WebKit giết tiến trình web khi vượt giới hạn RAM (jetsam — càng
+        /// nhiều app nền càng dễ bị). WebView đã trắng/đen; phải tự gọi
+        /// `reload()` (iOS không tự nạp lại), báo ngược lên UI để màn hình
+        /// không kẹt vĩnh viễn.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            AppLog.error("⚠️ WebKit giết tiến trình web (hết RAM) — game sẽ reload")
+            AppLog.error("⚠️ WebKit giết tiến trình web (hết RAM) — nạp lại game")
+            onWebProcessTerminated?()
+            webView.reload()
         }
     }
 

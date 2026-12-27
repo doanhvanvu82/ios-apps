@@ -137,7 +137,12 @@ struct GamePlayView: View {
                     GameWebView(url: url, engine: game.engine, onWebViewReady: { wv in
                         webViewHolder.attach(wv)
                         loadProgress.attach(wv)
-                    }, onPageLoaded: hideLaunchOverlaySoon)
+                    }, onPageLoaded: hideLaunchOverlaySoon, onWebProcessTerminated: {
+                        // iOS giết WebContent vì hết RAM (nhiều app nền) → WebKit tự
+                        // nạp lại trang; hiện thanh tải thay vì màn đen câm.
+                        loadProgress.restart(wv: webViewHolder.webView)
+                        withAnimation { loadingPillDismissed = false }
+                    })
                     .ignoresSafeArea()
                     // ⚠️ `withAnimation` (dùng khi ẩn/hiện header) có thể làm
                     // SwiftUI **tạo lại** UIViewRepresentable → WebView load
@@ -244,9 +249,9 @@ struct GamePlayView: View {
                 .padding(.trailing, edgeInsets.side)
                 .padding(.top, edgeInsets.top)
             }
-            // Trang đã mở nhưng engine còn nạp dữ liệu → thanh tải nhỏ dưới đáy,
-            // để màn đen lúc đầu không bị tưởng là lỗi.
-            .overlay(alignment: .bottom) {
+            // Trang đã mở nhưng engine còn nạp dữ liệu → thanh tải nhỏ trên đầu,
+            // chừa dải nút viền hai bên để không đè nút thoát/menu.
+            .overlay(alignment: .top) {
                 if loadedURL != nil, loadError == nil, !showLaunchOverlay,
                    !loadProgress.finished, !loadingPillDismissed {
                     GameLoadingPill(
@@ -255,9 +260,9 @@ struct GamePlayView: View {
                         onOpenLog: { showingDebugLog = true },
                         onDismiss: { withAnimation(Theme.spring) { loadingPillDismissed = true } }
                     )
-                    .padding(.horizontal, uiSafeArea.leading + 12)
-                    .padding(.bottom, max(uiSafeArea.bottom, 8) + 6)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .padding(.horizontal, max(uiSafeArea.leading, uiSafeArea.trailing) + 48)
+                    .padding(.top, max(uiSafeArea.top, edgeInsets.top) + 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
             // Bảng chỉnh thông số: nằm trong vùng game, chừa dải nút viền phải.

@@ -44,9 +44,11 @@ enum GodotPack {
         return (offset, size)
     }
 
-    /// Runtime web phù hợp: pack 4.3+ (pack v3) cần template 4.5.
+    /// Runtime web phù hợp: pack 4.3+ (pack v3) cần template 4.5; pack 4.7+
+    /// (pack v4) cần template 4.7.
     static func runtime(for version: Version?) -> EngineRuntime {
         guard let version, version.major >= 4 else { return version == nil ? .godot4 : .godot3 }
+        if version.minor >= 7 { return .godot47 }
         return version.minor >= 3 ? .godot45 : .godot4
     }
 }

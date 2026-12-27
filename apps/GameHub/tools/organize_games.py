@@ -1,24 +1,18 @@
 #!/usr/bin/env python3
 """
-Phân loại game trong ~/Documents/Game vào 2 nhóm:
+Phân loại game trong ~/Documents/Game/Games:
 
-    1-ChoiDungTrucTiep/   — chạy được ngay (RPG Maker, TyranoBuilder, HTML5,
-                            Godot/KiriKiri/Flash/Ren'Py 8.3 bản gốc nhờ runtime
-                            trong app, game NW.js đóng gói trong .exe)
-    3-ChuaChoiDuoc/       — chưa chơi được (Unity, GameMaker, BGI…)
+    game chơi được  → chuyển sang ~/Documents/Game/Not copied/
+    game chưa chơi được → giữ nguyên ở Games/
 
-Không còn nhóm "cần build lại": app chỉ chơi game chơi được trực tiếp.
+(`Copied/` do người dùng tự chuyển sang sau khi copy lên iPhone — script không đụng.)
+
+Quét bằng chính EngineDetector.swift của app (tools/detector-cli).
+Không bao giờ xoá game.
 
 Dùng:
-    python3 tools/organize_games.py              # xem kế hoạch (mặc định)
-    python3 tools/organize_games.py --apply      # di chuyển thật
-    python3 tools/organize_games.py --status     # chỉ báo game MỚI / ĐỔI NHÓM
-
-Nguyên tắc:
-  • Game mới thả vào `~/Documents/Game/` (gốc) → sẽ tự được phân loại.
-  • Game đã nằm trong nhóm → giữ nguyên, trừ khi detector đổi kết luận
-    (ví dụ bạn nâng cấp detector) thì sẽ được chuyển sang nhóm đúng.
-  • Không bao giờ xoá game.
+    python3 tools/organize_games.py            # phân loại và di chuyển luôn
+    python3 tools/organize_games.py --dry-run  # xem kế hoạch, không di chuyển
 """
 import glob
 import json
@@ -34,11 +28,9 @@ DETECTOR_PKG = os.path.join(_HERE, "detector-cli")
 DETECTOR_BIN = os.path.join(DETECTOR_PKG, ".build", "release", "detector-cli")
 
 GAMES_DIR = os.path.expanduser("~/Documents/Game")
-APPLY = "--apply" in sys.argv
-STATUS = "--status" in sys.argv
+INCOMING, WAITING, COPIED = "Games", "Not copied", "Copied"
 
-GROUPS = ("1-ChoiDungTrucTiep", "3-ChuaChoiDuoc")
-GROUP_PREFIX = ("1-", "2-", "3-")
+DRY_RUN = "--dry-run" in sys.argv or "--status" in sys.argv
 
 
 def ensure_detector():
@@ -65,50 +57,29 @@ def detect_all(paths):
     return {r["path"]: r for r in rows}
 
 
-def classify(row):
-    """→ (nhóm, engine, lý do). `row`: kết quả detector-cli của `path`."""
-    if row is None:
-        return "3-ChuaChoiDuoc", "unknown", "detector-cli không trả kết quả"
-    eng = row["engine"]
-    if row["playable"]:
-        reason = "chạy được ngay"
-        if row["packed"]:
-            reason += " (đóng gói .asar / zip trong .exe)"
-        return "1-ChoiDungTrucTiep", eng, reason
-    return "3-ChuaChoiDuoc", eng, row["reason"] or "chưa có runtime"
+def list_dirs(path):
+    if not os.path.isdir(path):
+        return []
+    return sorted(e for e in os.listdir(path) if os.path.isdir(os.path.join(path, e)))
 
 
-def scan():
-    """→ mọi game, thay đổi cần làm
-
-    Mỗi game: {"name", "path", "current", "target", "eng", "reason", "is_new"}
-    """
-    games = []
-    pending = []
-    for entry in sorted(os.listdir(GAMES_DIR)):
-        p = os.path.join(GAMES_DIR, entry)
-        if not os.path.isdir(p):
-            continue
-
-        if entry.startswith(GROUP_PREFIX):
-            # Thư mục nhóm → game nằm bên trong
-            for sub in sorted(os.listdir(p)):
-                sp = os.path.join(p, sub)
-                if not os.path.isdir(sp):
-                    continue
-                game = {"name": sub, "path": sp, "current": entry, "is_new": False}
-                games.append(game)
-                pending.append(game)
-        else:
-            # Game mới nằm ở gốc
-            game = {"name": entry, "path": p, "current": None, "is_new": True}
-            games.append(game)
-            pending.append(game)
-
-    rows = detect_all([g["path"] for g in pending])
-    for g in pending:
-        g["target"], g["eng"], g["reason"] = classify(rows.get(g["path"]))
-    return games
+def move(path, group):
+    src_root = os.path.dirname(path)
+    name = os.path.basename(path)
+    dest_root = os.path.join(GAMES_DIR, group)
+    dst = os.path.join(dest_root, name)
+    if os.path.abspath(src_root) == os.path.abspath(dest_root):
+        return False
+    if os.path.exists(dst):
+        print(f"⚠️  Bỏ qua (đích đã tồn tại): {name} → {group}/")
+        return False
+    if DRY_RUN:
+        print(f"  (dry-run) {name} → {group}/")
+        return True
+    os.makedirs(dest_root, exist_ok=True)
+    shutil.move(path, dst)
+    print(f"✅ {name} → {group}/")
+    return True
 
 
 def main():
@@ -116,62 +87,23 @@ def main():
         print(f"❌ Không thấy {GAMES_DIR}")
         return 1
 
-    games = scan()
-    total = len(games)
-    new = [g for g in games if g["is_new"]]
-    changed = [g for g in games if g["current"] and g["current"] != g["target"]]
+    incoming_root = os.path.join(GAMES_DIR, INCOMING)
+    os.makedirs(incoming_root, exist_ok=True)
+    os.makedirs(os.path.join(GAMES_DIR, WAITING), exist_ok=True)
 
-    # --- Báo cáo ---
-    print(f"════════ {GAMES_DIR} ════════\n")
-    print(f"  Tổng: {total} game   |   Mới: {len(new)}   |   Đổi nhóm: {len(changed)}\n")
-
-    for group in GROUPS:
-        items = [g for g in games if g["target"] == group]
-        print(f"┌─ {group} ({len(items)} game)")
-        by_eng = {}
-        for g in items:
-            by_eng.setdefault((g["eng"], g["reason"]), []).append(g)
-        for (eng, reason), lst in sorted(by_eng.items(), key=lambda x: -len(x[1])):
-            print(f"│  {eng} — {reason}")
-            for g in lst:
-                mark = "  ← MỚI" if g["is_new"] else (
-                    f"  ← đổi từ {g['current']}" if g["current"] != g["target"] else "")
-                print(f"│     • {g['name']}{mark}")
-        print("└─\n")
-
-    if STATUS:
-        if not new and not changed:
-            print("✅ Không có gì cần phân loại. Thư mục đã cập nhật.")
-        return 0
-
-    if not APPLY:
-        if new or changed:
-            print(f"→ Có {len(new)} game mới và {len(changed)} game cần đổi nhóm.")
-            print("  Chạy lại với --apply để thực hiện.")
+    incoming = [os.path.join(incoming_root, n) for n in list_dirs(incoming_root)]
+    rows = detect_all(incoming)
+    for path in incoming:
+        row = rows.get(path)
+        if row and row["playable"]:
+            move(path, WAITING)
         else:
-            print("✅ Không có gì cần phân loại.")
-        return 0
+            eng = row["engine"] if row else "unknown"
+            print(f"  • {os.path.basename(path)} — chưa chơi được ({eng})")
 
-    # --- Thực thi ---
-    moved = 0
-    for g in games:
-        if g["current"] == g["target"]:
-            continue  # đã đúng chỗ
-        dest_root = os.path.join(GAMES_DIR, g["target"])
-        os.makedirs(dest_root, exist_ok=True)
-        dst = os.path.join(dest_root, g["name"])
-        if os.path.exists(dst):
-            print(f"⚠️  Bỏ qua (đích đã tồn tại): {g['name']}")
-            continue
-        shutil.move(g["path"], dst)
-        print(f"✅ {g['name']} → {g['target']}/")
-        moved += 1
-
-    print(f"\n{'✅ Đã phân loại ' + str(moved) + ' game' if moved else '✅ Không có gì cần di chuyển'}!")
-    for group in GROUPS:
-        p = os.path.join(GAMES_DIR, group)
-        n = len([x for x in os.listdir(p) if os.path.isdir(os.path.join(p, x))]) if os.path.isdir(p) else 0
-        print(f"   {group}: {n} game")
+    print()
+    for group in (INCOMING, WAITING, COPIED):
+        print(f"   {group}: {len(list_dirs(os.path.join(GAMES_DIR, group)))} game")
     return 0
 
 

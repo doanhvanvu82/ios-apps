@@ -24,6 +24,8 @@ __attribute__((constructor)) static void ytm_init(void) {
                                                        queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(__unused NSNotification *note) {
         YTAdBlockInstall();
+        YTAdBlockRecheck();
+        YTHitLog("fg: foreground");
     }];
     // Dylib nạp trước UIApplicationMain: chờ notification launch. Nếu app đã
     // launch từ trước (không xảy ra với LC_LOAD_DYLIB nhưng để chắc), dùng timer.

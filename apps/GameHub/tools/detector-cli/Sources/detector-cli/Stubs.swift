@@ -2,7 +2,7 @@ import Foundation
 
 // Thay cho phần phụ thuộc iOS/app mà mã nhận diện tham chiếu tới.
 enum EngineRuntime {
-    case godot4, godot45, godot3, kiriki, ruffle, renpy, renpy85
+    case godot4, godot45, godot47, godot3, kiriki, ruffle, renpy, renpy85
     static func directory(for runtime: EngineRuntime) -> URL? { nil }
 }
 

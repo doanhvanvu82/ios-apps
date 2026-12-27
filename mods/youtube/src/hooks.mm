@@ -58,12 +58,44 @@ static BOOL ytm_swizzle(const YTMHook *h) {
     return YES;
 }
 
+static void ytm_log_config(void) {
+    YTModLog(@"config: ads_off=%d background=%d pip=%d", g_adsOff, g_background, g_pip);
+}
+
+static const char *g_hitLabels[64];
+static int g_hitCounts[64];
+static int g_hitLabelsN = 0;
+static NSLock *g_hitLock = nil;
+static dispatch_once_t g_hitLockOnce;
+
+// Chẩn đoán 3.35: hook chạy trên nhiều luồng → khóa quanh bảng đếm.
+void YTHitLog(const char *label) {
+    if (!label) return;
+    dispatch_once(&g_hitLockOnce, ^{ g_hitLock = [NSLock new]; });
+    [g_hitLock lock];
+    int n = 0;
+    for (int i = 0; i < g_hitLabelsN; i++) {
+        if (strcmp(g_hitLabels[i], label) == 0) { n = ++g_hitCounts[i]; break; }
+    }
+    if (!n && g_hitLabelsN < 64) {
+        g_hitLabels[g_hitLabelsN] = label;
+        g_hitCounts[g_hitLabelsN] = 1;
+        g_hitLabelsN++;
+        n = 1;
+    }
+    [g_hitLock unlock];
+    if (!n) return;
+    if (n > 5 && n % 500) return;
+    YTModLog(@"ads: CHẶN %s (lần %d)", label, n);
+}
+
 int YTHooksInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         g_adsOff = YTModBool(YTKeyAdsOff, YES);
         g_background = YTModBool(YTKeyBackground, YES);
         g_pip = YTModBool(YTKeyPiP, YES);
+        ytm_log_config();
 
         for (int i = 0; i < YTM_HOOK_COUNT; i++) {
             if (ytm_swizzle(&YTM_HOOKS[i])) {
@@ -89,4 +121,5 @@ void YTHooksApplyConfig(void) {
     g_adsOff = YTModBool(YTKeyAdsOff, YES);
     g_background = YTModBool(YTKeyBackground, YES);
     g_pip = YTModBool(YTKeyPiP, YES);
+    ytm_log_config();
 }

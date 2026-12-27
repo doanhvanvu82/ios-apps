@@ -157,10 +157,13 @@ qua app Files), hoặc cắm USB:
 toolkit/pull_app_logs.sh com.google.ios.youtube
 ```
 
-Bình thường log chỉ có dòng `dylib nạp (mod …)` và tổng số hook. Chỉ ghi khi có
-lỗi: `hook MISS`, `feed MISS`, `autopip MISS`, `ads: chỉ cài N/M hook`,
+Từ mod 3.35 có log chẩn đoán quảng cáo (bỏ khi xong việc):
+`config: ads_off=… background=… pip=…`, `ads(launch|poll|fg): N/M hook … thiếu: <class.method>`,
+`ads: CHẶN <nhãn> (lần N)` (lần đầu + thưa dần) cho decorator, ad cell,
+pipeline ad break, cờ `isMonetized`/`hasPrerollAds`… từ server,
+`feed: bỏ section ads …`, `fg: foreground`.
+Lỗi hook vẫn ghi như cũ: `hook MISS`, `feed MISS`, `autopip MISS`,
 `sideloadfix: keychain MISS`/`mprotect … lỗi`, cảnh báo type encoding lệch dump.
-Muốn chẩn đoán sâu hơn thì thêm log tạm, xong việc thì gỡ.
 
 ## Đã kiểm chứng / chưa kiểm chứng
 

@@ -72,7 +72,7 @@ with open(os.path.join(RUNTIME_DIR, "godot.html"), encoding="utf-8") as fh:
 INDEX_HTML = (template
               .replace("$GODOT_PROJECT_NAME", os.path.basename(GAME_DIR))
               .replace("$GODOT_HEAD_INCLUDE", "")
-              .replace("$GODOT_URL", "index.js" if RUNTIME_KIND == "godot45" else "godot.js")
+              .replace("$GODOT_URL", "index.js" if RUNTIME_KIND in ("godot45", "godot47") else "godot.js")
               .replace("$GODOT_CONFIG", json.dumps(CONFIG, separators=(",", ":"))))
 
 

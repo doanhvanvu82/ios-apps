@@ -39,19 +39,19 @@ typedef struct {
 // ghi 64-bit như id nên khai báo int64_t cho đúng nghĩa.
 static IMP _o_decorateContext;
 static void h_decorateContext(id s, SEL c, id ctx, int64_t serviceType) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("ads ctx decorate"); return; }
     ((void (*)(id, SEL, id, int64_t))_o_decorateContext)(s, c, ctx, serviceType);
 }
 
 static IMP _o_decorateShield;
 static void h_decorateShield(id s, SEL c, id a1) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("ads ctx shield"); return; }
     ((void (*)(id, SEL, id))_o_decorateShield)(s, c, a1);
 }
 
 static IMP _o_decorateIDFA;
 static void h_decorateIDFA(id s, SEL c, id a1) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("ads ctx idfa"); return; }
     ((void (*)(id, SEL, id))_o_decorateIDFA)(s, c, a1);
 }
 
@@ -62,38 +62,38 @@ static void h_decorateIDFA(id s, SEL c, id a1) {
 // Việc chặn preroll đã nằm ở tầng context decorator phía trên.
 static IMP _o_cellDidLoad;
 static void h_cellDidLoad(id s, SEL c, id a1) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("ad cell didLoadRenderer"); return; }
     ((void (*)(id, SEL, id))_o_cellDidLoad)(s, c, a1);
 }
 
 static IMP _o_cellBindSlot;
 static void h_cellBindSlot(id s, SEL c, id a1, id a2) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("ad cell didBindSlotData"); return; }
     ((void (*)(id, SEL, id, id))_o_cellBindSlot)(s, c, a1, a2);
 }
 
 // --- Getter danh sách ad → rỗng --------------------------------------------
 static IMP _o_adSlotRenderers;
 static id h_adSlotRenderers(id s, SEL c) {
-    if (YTAdsOffEnabled()) return @[];
+    if (YTAdsOffEnabled()) { YTHitLog("adSlotRenderers=[]"); return @[]; }
     return ((id (*)(id, SEL))_o_adSlotRenderers)(s, c);
 }
 
 static IMP _o_decorateContextAcct;
 static void h_decorateContextAcct(id s, SEL c, id ctx, int64_t serviceType) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("account ads ctx decorate"); return; }
     ((void (*)(id, SEL, id, int64_t))_o_decorateContextAcct)(s, c, ctx, serviceType);
 }
 
 static IMP _o_decorateShieldAcct;
 static void h_decorateShieldAcct(id s, SEL c, id a1) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("account ads ctx shield"); return; }
     ((void (*)(id, SEL, id))_o_decorateShieldAcct)(s, c, a1);
 }
 
 static IMP _o_decorateIDFAAcct;
 static void h_decorateIDFAAcct(id s, SEL c, id a1) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("account ads ctx idfa"); return; }
     ((void (*)(id, SEL, id))_o_decorateIDFAAcct)(s, c, a1);
 }
 
@@ -134,19 +134,38 @@ static int ytm_ad_install_pass(void) {
     return done;
 }
 
+// Chẩn đoán 3.35: log mỗi lần số hook ads đổi (lúc launch, 2..20s, foreground)
+// kèm tên class/method chưa có — biết module ad tải muộn hay thiếu class nào.
+static int g_adLogged = -1;
+static void ytm_ad_install_log(int n, const char *when) {
+    if (n == g_adLogged) return;
+    g_adLogged = n;
+    NSMutableString *miss = [NSMutableString string];
+    for (int i = 0; i < YTM_AD_HOOK_COUNT; i++) {
+        if (g_adDone[i]) continue;
+        const YTMAdHook *h = &YTM_AD_HOOKS[i];
+        [miss appendFormat:@" %s.%s", h->cls, h->sel];
+    }
+    YTModLog(@"ads(%s): %d/%d hook (ads_off=%d) thiếu:%@", when, n, YTM_AD_HOOK_COUNT,
+             YTAdsOffEnabled() ? 1 : 0, miss.length ? miss : @" -");
+}
+
 void YTAdBlockInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         YTAdsOffEnabled(); // nạp công tắc
-        ytm_ad_install_pass();
+        ytm_ad_install_log(ytm_ad_install_pass(), "launch");
         // Module ad của YouTube tải lười sau khi có player/feed → thử lại vài mốc.
         for (double t = 2.0; t <= 20.0; t += 2.0) {
-            BOOL last = t >= 20.0;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(t * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                int n = ytm_ad_install_pass();
-                if (last && n < YTM_AD_HOOK_COUNT) YTModLog(@"ads: chỉ cài %d/%d hook", n, YTM_AD_HOOK_COUNT);
+                ytm_ad_install_log(ytm_ad_install_pass(), "poll");
             });
         }
     });
+}
+
+// Về foreground: thử cài lại hook ads (module lazy có thể chưa có lúc launch).
+void YTAdBlockRecheck(void) {
+    ytm_ad_install_log(ytm_ad_install_pass(), "fg");
 }

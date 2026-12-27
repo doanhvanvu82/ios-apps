@@ -36,12 +36,23 @@ enum PageScripts {
         // theo kích thước sai → tràn màn. viewport-fit=cover: dùng cả vùng tai thỏ
         // (màn ngang ~2.17:1 rộng hơn game 16:9/4:3 nên tai thỏ rơi vào dải đen).
         scripts.append(Script(source: viewport(fitStage: engine == .genericWeb), mainFrameOnly: true))
+        // Chỉ giảm khi canvas vẽ CAO hơn độ phân giải màn hình (vd web scale
+        // thu nhỏ trang → viewport CSS rộng hơn màn); không bao giờ hạ thấp
+        // hơn độ phân giải vật lý của màn hình (sẽ mờ).
+        scripts.append(Script(source: pixelRatioCap, mainFrameOnly: true))
         // Đếm phím ảo thực sự tới trang (listener capture ở window chạy trước
         // mọi listener của game) — "Kiểm tra game" dùng số này thay cho
         // document.hasFocus(): bấm nút native của app luôn làm trang mất focus,
         // còn phím ảo bắn bằng dispatchEvent thì không cần focus.
         scripts.append(Script(source: virtualKeyCounter, mainFrameOnly: true))
         scripts.append(Script(source: virtualMouse, mainFrameOnly: true))
+        // WKWebView trả document.hasFocus() = false (cửa sổ native của app đang giữ focus)
+        // → RPG Maker MV/MZ (SceneManager.isGameActive) tưởng game ở nền, không update
+        // scene → kẹt màn đen ở Scene_Splash/Scene_Title. Chỉ vá cho RPG Maker để
+        // không đổi hành vi auto-pause của engine khác.
+        if engine == .rpgMakerMV {
+            scripts.append(Script(source: focusShim, mainFrameOnly: true))
+        }
         // Shim localStorage/sessionStorage dự phòng (chạy TRƯỚC mọi script game).
         //
         // iOS có thể ném SecurityError khi truy cập localStorage với origin
@@ -59,6 +70,11 @@ enum PageScripts {
         // Chế độ configSave=file được đổi sang webstorage ở TyranoPatch.
         if engine == .rpgMakerMV {
             scripts.append(Script(source: ElectronShim.source, mainFrameOnly: true))
+        }
+        // TyranoBuilder trên mobile chờ 1 cú chạm để mở khoá AudioContext
+        // (tmp.ready_audio) rồi mới chạy tiếp script → đứng ở @playse, màn đen.
+        if engine == .tyranoBuilder {
+            scripts.append(Script(source: tyranoAutoUnlock, mainFrameOnly: true))
         }
         return scripts
     }
@@ -218,6 +234,69 @@ enum PageScripts {
         })();
         """
     }
+
+    /// TyranoBuilder mobile: script dừng ở @playse (tmp.ready_audio=false) chờ
+    /// cú chạm đầu để mở khoá AudioContext. Gọi readyAudio() + nextOrder() thay
+    /// cú chạm đó để game tự vào menu chính.
+    private static let tyranoAutoUnlock = """
+        (function() {
+          function getKag() {
+            var p = window.TYRANO;
+            if (!p) return null;
+            var cands = [p.kag && p.kag.kag, p.kag, p];
+            for (var i = 0; i < cands.length; i++) {
+              var c = cands[i];
+              if (c && c.tmp && c.ftag && typeof c.ftag.nextOrder === 'function') return c;
+            }
+            return null;
+          }
+          function unlock() {
+            var k = getKag();
+            if (!k) return false;
+            if (k.tmp.ready_audio !== false) return true;
+            if (!k.stat || !k.stat.is_stop) return false;
+            try {
+              if (typeof k.readyAudio === 'function') k.readyAudio();
+              else if (window.TYRANO && typeof TYRANO.kag.readyAudio === 'function') TYRANO.kag.readyAudio();
+              k.tmp.ready_audio = true;
+              k.ftag.nextOrder();
+              return true;
+            } catch (e) { return false; }
+          }
+          var tries = 0;
+          var timer = setInterval(function() {
+            if (unlock() || ++tries > 100) clearInterval(timer);
+          }, 150);
+        })();
+        """
+
+    private static let focusShim = """
+        (function() {
+          document.hasFocus = function() { return true; };
+        })();
+        """
+
+    /// Hạ devicePixelRatio (chỉ đọc) khi canvas vẽ vượt quá độ phân giải vật
+    /// lý của màn hình: `viewport CSS × DPR ≤ màn CSS × DPR`. Trường hợp bình
+    /// thường (viewport = device-width) thì DPR giữ nguyên = màn hình thật.
+    private static let pixelRatioCap = """
+        (function() {
+          var real = window.devicePixelRatio || 1;
+          function cap() {
+            var sw = Math.max(screen.width || 0, screen.height || 0);
+            var vw = Math.max(window.innerWidth || 0, window.innerHeight || 0);
+            if (!sw || !vw) return real;
+            var r = real * sw / vw;
+            return r < real ? r : real;
+          }
+          try {
+            Object.defineProperty(window, 'devicePixelRatio', {
+              configurable: true,
+              get: cap
+            });
+          } catch (e) {}
+        })();
+        """
 
     private static let virtualKeyCounter = """
         (function() {

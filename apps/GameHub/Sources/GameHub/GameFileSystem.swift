@@ -210,7 +210,9 @@ final class DirectoryFileSource: GameFileSource {
     init(fileURL: URL, relativePath: String) {
         self.fileURL = fileURL
         self.relativePath = relativePath
-        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        // resolvingSymlinksInPath: trên Linux attributesOfItem trả size của chính
+        // symlink (vd runtime gamehub_texture.js → 28 byte) → server cắt file.
+        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.resolvingSymlinksInPath().path)
         self.fileSize = (attrs?[.size] as? Int) ?? 0
     }
 

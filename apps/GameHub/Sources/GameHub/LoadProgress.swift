@@ -49,6 +49,14 @@ final class LoadProgress: ObservableObject {
 
     func attach(_ webView: WKWebView) { self.webView = webView }
 
+    /// WebKit kill tiến trình web rồi nạp lại trang: giữ server cũ, đếm lại từ
+    /// đầu để thanh tải trên đầu màn hình hiện trong lúc nạp lại.
+    func restart(wv: WKWebView?) {
+        guard let server else { return }
+        webView = wv
+        start(server: server)
+    }
+
     func stop() {
         timer?.invalidate()
         timer = nil
@@ -111,7 +119,7 @@ struct LoadStatsText: View {
     }
 }
 
-/// Thanh nhỏ dưới đáy màn chơi khi trang đã mở nhưng game còn nạp dữ liệu.
+/// Thanh nhỏ trên đầu màn chơi khi trang đã mở nhưng game còn nạp dữ liệu.
 /// Chạm để xem log; nút ✕ để ẩn.
 struct GameLoadingPill: View {
     @ObservedObject var progress: LoadProgress

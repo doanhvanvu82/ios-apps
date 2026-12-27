@@ -9,7 +9,8 @@ import Foundation
 /// | Engine | Runtime | Cách nạp game |
 /// |---|---|---|
 /// | Godot 4.0–4.2 | `godot.js` + `index.wasm` (WebGL) | file `.pck` gốc (`mainPack`) |
-/// | Godot 4.3+ | `index.js` + `index.wasm` (template 4.5.1) | file `.pck` gốc, hoặc pck nhúng trong `.exe` |
+/// | Godot 4.3–4.6 | `index.js` + `index.wasm` (template 4.5.1) | file `.pck` gốc, hoặc pck nhúng trong `.exe` |
+/// | Godot 4.7+ | `index.js` + `index.wasm` (template 4.7.2, pack v4) | file `.pck` gốc, hoặc pck nhúng trong `.exe` |
 /// | Godot 3.x | `godot.js` + `index.wasm` (WebAssembly) | file `.pck` gốc |
 /// | KiriKiri2 | `kirikiroid2-web` (WASM) | WebDAV `?webdavUrl=/` quét thư mục game |
 /// | Flash | Ruffle (WASM) | file `.swf` gốc |
@@ -17,6 +18,7 @@ import Foundation
 enum EngineRuntime {
     case godot4
     case godot45
+    case godot47
     case godot3
     case kiriki
     case ruffle
@@ -28,6 +30,7 @@ enum EngineRuntime {
         switch self {
         case .godot4: return "godot4"
         case .godot45: return "godot45"
+        case .godot47: return "godot47"
         case .godot3: return "godot3"
         case .kiriki: return "kiriki"
         case .ruffle: return "ruffle"
@@ -68,7 +71,7 @@ enum EngineRuntime {
                           title: String = "Game",
                           swfName: String = "game.swf") -> String? {
         switch runtime {
-        case .godot4, .godot45, .godot3:
+        case .godot4, .godot45, .godot47, .godot3:
             return godotIndexHTML(runtime: runtime, packSize: packSize,
                                   packName: packName, title: title)
         case .kiriki:
@@ -115,21 +118,24 @@ enum EngineRuntime {
         // tên file pck thật của game.
         let executable = "index"
 
-        // Fix audio mix_rate = 0 warning: set default 44100 in config
-        // Also add audio_driver override for WebGL
+        // Godot 4 web chỉ có driver "AudioWorklet" và "Dummy" (không phải "WebAudio"
+        // — template 4.x trả "Unknown audio driver 'WebAudio'" rồi abort → màn đen).
+        // Godot 3 không cần truyền gì (mặc định tự chọn).
+        let isGodot4 = runtime != .godot3
         let config = """
-        {"args":["--audio-driver","WebAudio"],"canvasResizePolicy":2,"executable":"\(executable)",\
+        {"args":\(isGodot4 ? "[\"--audio-driver\",\"AudioWorklet\"]" : "[]"),"canvasResizePolicy":2,"executable":"\(executable)",\
         "mainPack":"\(packName)",\
         "experimentalVK":false,"fileSizes":{"\(packName)":\(packSize),\
-        "\(executable).wasm":\(wasmSize)},"focusCanvas":true,"gdextensionLibs":[],"audioDriver":"WebAudio","mixRate":44100}
+        "\(executable).wasm":\(wasmSize)},"focusCanvas":true,"gdextensionLibs":[]\(isGodot4 ? ",\"audioDriver\":\"AudioWorklet\",\"mixRate\":44100" : "")}
         """
 
         return template
             .replacingOccurrences(of: "$GODOT_PROJECT_NAME", with: title)
             .replacingOccurrences(of: "$GODOT_HEAD_INCLUDE", with: "")
-            // 4.5: luồng pthread nạp lại chính script chính qua `${executable}.js`
+            // 4.5/4.7: luồng pthread nạp lại chính script chính qua `${executable}.js`
             // → script phải tên `index.js` (4.1 dùng `index.worker.js` riêng).
-            .replacingOccurrences(of: "$GODOT_URL", with: runtime == .godot45 ? "index.js" : "godot.js")
+            .replacingOccurrences(of: "$GODOT_URL",
+                                  with: (runtime == .godot45 || runtime == .godot47) ? "index.js" : "godot.js")
             .replacingOccurrences(of: "$GODOT_CONFIG", with: config)
     }
 

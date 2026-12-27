@@ -38,7 +38,7 @@ tra cứu fallback vào `Bundle/Runtime/<engine>/` khi không có trong thư m�
 | TyranoBuilder (NW.js) | `index.html` + `tyrano/` — kể cả khi nằm trong `app.asar` hoặc zip gắn cuối `.exe` | ✅ Chơi được |
 | Ren'Py (web build) | `index.html` + `renpy.js` / `renpy/*renpy.js` | ✅ Chơi được |
 | HTML5 generic | `index.html` + `js/`, `assets/`, `data/` | ✅ Chơi được |
-| Godot 3.x/4.x (bản gốc Windows) | file `.pck` có magic `GDPC`, hoặc pck nhúng cuối `.exe` (12 byte cuối = size + `GDPC`) | ✅ Chơi được: 3.x → `godot3`, 4.0–4.2 → `godot4`, 4.3+ → `godot45` (template spine-godot 4.2 / Godot 4.5.1, có module Spine) |
+| Godot 3.x/4.x (bản gốc Windows) | file `.pck` có magic `GDPC`, hoặc pck nhúng cuối `.exe` (12 byte cuối = size + `GDPC`) | ✅ Chơi được: 3.x → `godot3`, 4.0–4.2 → `godot4`, 4.3–4.6 → `godot45` (template spine-godot 4.5.1), 4.7+ → `godot47` (template spine-godot 4.7.2, pack v4), có module Spine |
 | KiriKiri2 (bản gốc Windows) | file `.xp3` | ✅ Chơi được — WebDAV trong app (cần iOS 18.4+ vì JSPI) |
 | Flash (bản gốc) | file `.swf` | ✅ Chơi được — Ruffle trong app |
 | Ren'Py 8.3.x (bản gốc PC) | `renpy/` + `game/` + `<Tên>.py`, `renpy/vc_version.py` = 8.3.* | ✅ Chơi được: runtime web Ren'Py 8.3.7 trong app (`RenPyNative.swift`) |
@@ -88,7 +88,7 @@ Game NW.js thường đóng gói toàn bộ trong `app.asar` nặng 700–850 MB
 | `tools/gamehub_sim_server.py <game-dir> [port]` | Mô phỏng server của app (kèm WebDAV PROPFIND) — test game KiriKiri gốc ngay trên máy |
 | `tools/detector-cli` | Chạy chính `EngineDetector.swift` của app trên máy (symlink mã nguồn, không lệch với app): `swift build -c release --package-path tools/detector-cli`, rồi `tools/detector-cli/.build/release/detector-cli <thư-mục-game>…` → JSON. `tools/phan_loai.sh` tự build và dùng nó |
 | `tools/asar_probe.py <file.asar>` | Khảo sát cấu trúc file `.asar` |
-| `tools/phan_loai.sh` | Phân loại game mới vào `~/Documents/Game/{1-ChoiDungTrucTiep,3-ChuaChoiDuoc}` |
+| `tools/phan_loai.sh` | Phân loại game: `~/Documents/Game/{Games,Not copied,Copied}` |
 
 ## Build file .ipa (Linux, bằng xtool)
 
@@ -176,33 +176,23 @@ Hệ màu/animation dùng chung ở `Theme.swift` (màu theo engine, `PressableB
 
 ## Cấu trúc thư viện game
 
-Thư mục `~/Documents/Game` được chia làm 2 nhóm (tự động bằng
-`tools/organize_games.py`):
+Thư mục `~/Documents/Game` được chia nhóm bằng `tools/organize_games.py`,
+chạy nhanh bằng `phan_loai_game.sh` ở gốc repo:
 
 | Thư mục | Nội dung |
 |---|---|
-| `1-ChoiDungTrucTiep/` | Game chơi được trực tiếp (RPG Maker, TyranoBuilder, Godot/KiriKiri/Flash/Ren'Py 8.3 bản gốc, HTML5) |
-| `3-ChuaChoiDuoc/` | Game chưa chơi được (Unity, GameMaker, BGI…) |
+| `Games/` | Game mới + game chưa chơi được (Unity, GameMaker, BGI…) |
+| `Not copied/` | Game chơi được, chờ copy lên iPhone (RPG Maker, TyranoBuilder, Godot/KiriKiri/Flash/Ren'Py 8.3 bản gốc, HTML5) |
+| `Copied/` | Game đã có trên iPhone (người dùng tự chuyển sang) |
 
 Game "cần build lại" không còn nhóm riêng — app chỉ chơi game chơi được trực tiếp.
 
 ### Thêm game mới
 
-1. Copy thư mục game vào `~/Documents/Game/` (gốc — **đừng** đặt vào trong thư
-   mục nhóm, để tool tự quyết định).
-2. Chạy lệnh phân loại:
-
-```bash
-# xem trước (an toàn)
-./tools/phan_loai.sh            # hoặc: phanloai
-
-# thực thi di chuyển
-./tools/phan_loai.sh --apply    # hoặc: phanloai-apply
-```
-
-Tool tự nhận diện engine, chọn nhóm, và **di chuyển** game vào đúng chỗ.
-Nếu bạn nâng cấp detector và kết luận của game cũ thay đổi, chạy lại lệnh
-`--apply` cũng sẽ chuyển game sang nhóm mới (idempotent, không bao giờ xoá game).
+1. Thả thư mục game vào `~/Documents/Game/Games/`.
+2. Chạy `./phan_loai_game.sh` (ở gốc repo): game chơi được → `Not copied/`;
+   game chưa chơi được giữ ở `Games/`. Muốn xem trước, không di chuyển:
+   `./phan_loai_game.sh --dry-run`.
 
 
 > App iOS lấy game từ `Documents/GameHub/Games` (trong container của app),

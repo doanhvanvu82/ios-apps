@@ -106,6 +106,14 @@ Chứng chỉ dùng để ký có thể bị thu hồi → app không mở đư�
 
 `xtool install` / `xtool dev run` qua USB **không dùng được** (đăng nhập Apple bằng mật khẩu bị từ chối `-80046`).
 
+### Agent tự cài qua USB (ký bằng Apple ID cá nhân)
+
+Ký IPA bằng `sign_ipa` của `iphone-control` (phiên Apple ID đã đăng nhập sẵn trong
+`~/.local/share/iphone-control/account`) rồi cài qua MCP `install_app` — không cần chạm máy:
+xem rule `.vu/rules/install-iphone-usb.mdc` (lệnh đầy đủ, UDID máy, biến `ICTL_ANISETTE_*`, cách xử lý khi phiên hết hạn).
+`install_app` chỉ cài IPA đã ký; muốn ký phải có bước `sign_ipa` ở giữa. `web_targets` / `web_eval` chỉ soi được
+WebView có `isInspectable = true` (GameHub đã bật).
+
 ## Giới hạn / bẫy đã gặp
 
 - Ksign ký bằng chứng chỉ nên không có hạn mức 3 app / 10 App ID của Apple ID miễn phí; đổi lại chứng chỉ có thể bị

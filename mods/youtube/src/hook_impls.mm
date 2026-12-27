@@ -8,40 +8,66 @@
 // ---------------------------------------------------------------------------
 // Chặn quảng cáo
 // ---------------------------------------------------------------------------
+// Chẩn đoán 3.35: ghi log khi cờ quảng cáo từ server được trả về (bị ép NO)
+// hoặc khi chặn ở pipeline — đủ để biết ads lọt là do server vẫn gửi hay do hook.
 static IMP _orig_isMonetized;
 static BOOL ytm_isMonetized(id self, SEL _cmd) {
-    if (YTAdsOffEnabled()) return NO;
-    return ((BOOL (*)(id, SEL))_orig_isMonetized)(self, _cmd);
+    BOOL r = ((BOOL (*)(id, SEL))_orig_isMonetized)(self, _cmd);
+    if (YTAdsOffEnabled()) {
+        if (r) YTHitLog("response: isMonetized=YES → NO");
+        return NO;
+    }
+    return r;
 }
 
 static IMP _orig_hasPrerollAds;
 static BOOL ytm_hasPrerollAds(id self, SEL _cmd) {
-    if (YTAdsOffEnabled()) return NO;
-    return ((BOOL (*)(id, SEL))_orig_hasPrerollAds)(self, _cmd);
+    BOOL r = ((BOOL (*)(id, SEL))_orig_hasPrerollAds)(self, _cmd);
+    if (YTAdsOffEnabled()) {
+        if (r) YTHitLog("response: hasPrerollAds=YES → NO");
+        return NO;
+    }
+    return r;
 }
 
 static IMP _orig_isCuepointAdsEnabled;
 static BOOL ytm_isCuepointAdsEnabled(id self, SEL _cmd) {
-    if (YTAdsOffEnabled()) return NO;
-    return ((BOOL (*)(id, SEL))_orig_isCuepointAdsEnabled)(self, _cmd);
+    BOOL r = ((BOOL (*)(id, SEL))_orig_isCuepointAdsEnabled)(self, _cmd);
+    if (YTAdsOffEnabled()) {
+        if (r) YTHitLog("response: isCuepointAdsEnabled=YES → NO");
+        return NO;
+    }
+    return r;
 }
 
 static IMP _orig_adsAllowReuse;
 static BOOL ytm_adsAllowReuse(id self, SEL _cmd) {
-    if (YTAdsOffEnabled()) return NO;
-    return ((BOOL (*)(id, SEL))_orig_adsAllowReuse)(self, _cmd);
+    BOOL r = ((BOOL (*)(id, SEL))_orig_adsAllowReuse)(self, _cmd);
+    if (YTAdsOffEnabled()) {
+        if (r) YTHitLog("response: adsAllowReuse=YES → NO");
+        return NO;
+    }
+    return r;
 }
 
 static IMP _orig_isDAIEnabledPlayback;
 static BOOL ytm_isDAIEnabledPlayback(id self, SEL _cmd) {
-    if (YTAdsOffEnabled()) return NO;
-    return ((BOOL (*)(id, SEL))_orig_isDAIEnabledPlayback)(self, _cmd);
+    BOOL r = ((BOOL (*)(id, SEL))_orig_isDAIEnabledPlayback)(self, _cmd);
+    if (YTAdsOffEnabled()) {
+        if (r) YTHitLog("response: isDAIEnabledPlayback=YES → NO");
+        return NO;
+    }
+    return r;
 }
 
 static IMP _orig_hasVideoAdTrackingRenderer;
 static BOOL ytm_hasVideoAdTrackingRenderer(id self, SEL _cmd) {
-    if (YTAdsOffEnabled()) return NO;
-    return ((BOOL (*)(id, SEL))_orig_hasVideoAdTrackingRenderer)(self, _cmd);
+    BOOL r = ((BOOL (*)(id, SEL))_orig_hasVideoAdTrackingRenderer)(self, _cmd);
+    if (YTAdsOffEnabled()) {
+        if (r) YTHitLog("response: hasVideoAdTrackingRenderer=YES → NO");
+        return NO;
+    }
+    return r;
 }
 
 // Chặn ở nguồn: ad break service không được request nữa. Callback error là
@@ -49,6 +75,7 @@ static BOOL ytm_hasVideoAdTrackingRenderer(id self, SEL _cmd) {
 static IMP _orig_makeAdBreakRequest;
 static void ytm_makeAdBreakRequest(id self, SEL _cmd, id req, id response, id error) {
     if (YTAdsOffEnabled()) {
+        YTHitLog("adb: chặn makeAdBreakRequest");
         if (error) ((void (^)(id))error)(nil);
         return;
     }
@@ -59,6 +86,7 @@ static void ytm_makeAdBreakRequest(id self, SEL _cmd, id req, id response, id er
 static IMP _orig_makeAdBreakRequestRetry;
 static void ytm_makeAdBreakRequestRetry(id self, SEL _cmd, id req, id response, id error, BOOL retry) {
     if (YTAdsOffEnabled()) {
+        YTHitLog("adb: chặn makeAdBreakRequest retry");
         if (error) ((void (^)(id))error)(nil);
         return;
     }
@@ -68,37 +96,37 @@ static void ytm_makeAdBreakRequestRetry(id self, SEL _cmd, id req, id response, 
 // Pipeline slot quảng cáo: bỏ qua toàn bộ bước dựng layout.
 static IMP _orig_buildAndRegister;
 static void ytm_buildAndRegister(id self, SEL _cmd, id resp, id brk, id cpn, id pr, id intro, id slot, id layout) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("adb: bỏ dựng layout"); return; }
     ((void (*)(id, SEL, id, id, id, id, id, id, id))_orig_buildAndRegister)(self, _cmd, resp, brk, cpn, pr, intro, slot, layout);
 }
 
 static IMP _orig_processThrottled;
 static void ytm_processThrottled(id self, SEL _cmd, id resp, id cpn, id pr) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("adb: bỏ throttled"); return; }
     ((void (*)(id, SEL, id, id, id))_orig_processThrottled)(self, _cmd, resp, cpn, pr);
 }
 
 static IMP _orig_addPlayerBytesSlots;
 static void ytm_addPlayerBytesSlots(id self, SEL _cmd, id pr, id slots, id cpn, id intro, BOOL enabled) {
-    if (YTAdsOffEnabled()) return;
+    if (YTAdsOffEnabled()) { YTHitLog("adb: bỏ slot player-bytes"); return; }
     ((void (*)(id, SEL, id, id, id, id, BOOL))_orig_addPlayerBytesSlots)(self, _cmd, pr, slots, cpn, intro, enabled);
 }
 
 static IMP _orig_playerAdsDAI;
 static id ytm_playerAdsDAI(id self, SEL _cmd, id resp) {
-    if (YTAdsOffEnabled()) return nil;
+    if (YTAdsOffEnabled()) { YTHitLog("adb: DAI playerAds=nil"); return nil; }
     return ((id (*)(id, SEL, id))_orig_playerAdsDAI)(self, _cmd, resp);
 }
 
 static IMP _orig_playerAdsSlot;
 static id ytm_playerAdsSlot(id self, SEL _cmd, id resp) {
-    if (YTAdsOffEnabled()) return nil;
+    if (YTAdsOffEnabled()) { YTHitLog("adb: playerAds=nil"); return nil; }
     return ((id (*)(id, SEL, id))_orig_playerAdsSlot)(self, _cmd, resp);
 }
 
 static IMP _orig_inPlayerSlot;
 static id ytm_inPlayerSlot(id self, SEL _cmd, id bytesSlot, id brk, id cpn, id ad, id pr, id ctx) {
-    if (YTAdsOffEnabled()) return nil;
+    if (YTAdsOffEnabled()) { YTHitLog("adb: inPlayerSlot=nil"); return nil; }
     return ((id (*)(id, SEL, id, id, id, id, id, id))_orig_inPlayerSlot)(self, _cmd, bytesSlot, brk, cpn, ad, pr, ctx);
 }
 

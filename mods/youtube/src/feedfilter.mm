@@ -78,6 +78,7 @@ static BOOL ytm_section_is_ad(id section) {
         }];
         if (ads.count && ads.count < items.count) {
             [items removeObjectsAtIndexes:ads];
+            YTHitLog("feed: bỏ mục ads trong section");
             return NO;
         }
     }
@@ -103,7 +104,9 @@ static void h_displaySections(id s, SEL c, id renderer) {
     if (YTAdsOffEnabled() && g_sectionsIvar) {
         id sections = object_getIvar(s, g_sectionsIvar);
         if ([sections isKindOfClass:[NSMutableArray class]]) {
-            [(NSMutableArray *)sections removeObjectsAtIndexes:ytm_ad_sections(sections)];
+            NSIndexSet *ads = ytm_ad_sections(sections);
+            [(NSMutableArray *)sections removeObjectsAtIndexes:ads];
+            if (ads.count) YTHitLog("feed: bỏ section ads (tải trang)");
         }
     }
     ((void (*)(id, SEL, id))_o_displaySections)(s, c, renderer);
@@ -118,6 +121,7 @@ static void h_addSections(id s, SEL c, NSArray *array) {
             NSMutableArray *clean = [array mutableCopy];
             [clean removeObjectsAtIndexes:ads];
             array = clean;
+            YTHitLog("feed: bỏ section ads (cuộn thêm)");
         }
     }
     ((void (*)(id, SEL, NSArray *))_o_addSections)(s, c, array);

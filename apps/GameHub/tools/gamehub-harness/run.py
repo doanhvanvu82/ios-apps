@@ -5,7 +5,7 @@ lỗi JS, request lỗi, RAM tiến trình web. Kết quả: <out>/report.md + m
 
   tools/gamehub-harness/run.py [thư-mục-game ...] [--wait 45] [--out DIR] [--headed]
 
-Không truyền game → mọi game trong ~/Documents/Game/1-ChoiDungTrucTiep.
+Không truyền game → mọi game trong ~/Documents/Game/{Not copied,Copied}.
 Cần: pip playwright + `python3 -m playwright install webkit` (xem README.md cùng thư mục).
 """
 import argparse
@@ -26,7 +26,8 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, ".build", "release", "gamehub-harness")
 REPO = os.path.abspath(os.path.join(HERE, "../../../.."))
-GAME_ROOTS = [os.path.expanduser("~/Documents/Game/1-ChoiDungTrucTiep")]
+GAME_ROOTS = [os.path.expanduser("~/Documents/Game/Not copied"),
+              os.path.expanduser("~/Documents/Game/Copied")]
 # WebKit treo 100% CPU khi fontconfig phải xét hàng nghìn font của máy → chỉ cho vài bộ font.
 FONTS_CONF = os.path.join(HERE, "fonts.conf")
 

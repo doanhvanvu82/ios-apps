@@ -27,6 +27,9 @@ int YTHooksFailed(void);
 // Đọc lại công tắc từ NSUserDefaults (gọi từ menu sau khi người dùng đổi).
 void YTHooksApplyConfig(void);
 
+// Chẩn đoán: ghi log lần đầu (và thưa dần) mỗi nhãn hook chặn.
+void YTHitLog(const char *label);
+
 // Một mục hook: class + selector + type encoding (để kiểm tra ABI) + IMP thay thế
 // + nơi lưu IMP gốc.
 typedef struct {
@@ -52,6 +55,8 @@ void YTMenuInstall(void);
 
 // Chặn quảng cáo ở tầng ad-slot (thử cài lại khi module lazy xuất hiện).
 void YTAdBlockInstall(void);
+// Thử cài lại hook ads khi app về foreground (log khi số hook đổi).
+void YTAdBlockRecheck(void);
 
 // Tự bật PiP khi app rời foreground (chỉ khi bật công tắc PiP).
 void YTAutoPiPInstall(void);
