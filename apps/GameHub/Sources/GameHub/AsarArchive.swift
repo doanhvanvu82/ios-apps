@@ -139,14 +139,11 @@ final class AsarArchive {
         guard count > 0 else { return Data() }
 
         lock.lock()
+        defer { lock.unlock() }
         if handle == nil {
             handle = try? FileHandle(forReadingFrom: url)
         }
-        guard let handle else {
-            lock.unlock()
-            return nil
-        }
-        lock.unlock()
+        guard let handle else { return nil }
 
         do {
             try handle.seek(toOffset: UInt64(absoluteOffset))

@@ -75,6 +75,11 @@ enum PageScripts {
         // (tmp.ready_audio) rồi mới chạy tiếp script → đứng ở @playse, màn đen.
         if engine == .tyranoBuilder {
             scripts.append(Script(source: tyranoAutoUnlock, mainFrameOnly: true))
+            // Howler trên iPhone (getBrowser()=="safari") luôn thay .ogg → .m4a,
+            // nhưng game build từ PC thường chỉ có .ogg (m4a không tồn tại) →
+            // audio error code 4, game kẹt ở title. Ép getBrowser trả "chrome"
+            // để Howler giữ nguyên .ogg (iPhone WebKit phát được ogg/Vorbis).
+            scripts.append(Script(source: tyranoOggFix, mainFrameOnly: true))
         }
         return scripts
     }
@@ -267,6 +272,25 @@ enum PageScripts {
           var timer = setInterval(function() {
             if (unlock() || ++tries > 100) clearInterval(timer);
           }, 150);
+        })();
+        """
+
+    /// Howler (kag.tag_audio.js) trên iPhone trả `getBrowser()="safari"` rồi
+    /// tự thay `.ogg` → `.m4a`, nhưng game build từ PC thường chỉ có `.ogg`
+    /// (file `.m4a` không tồn tại → audio error code 4, game kẹt ở title).
+    /// Ép `$.getBrowser()` trả `"chrome"` để Howler giữ nguyên `.ogg`
+    /// (iPhone WebKit phát được ogg/Vorbis).
+    private static let tyranoOggFix = """
+        (function() {
+          var t = 0;
+          var timer = setInterval(function() {
+            if (window.jQuery && typeof window.jQuery.getBrowser === 'function') {
+              var orig = window.jQuery.getBrowser;
+              var b = orig();
+              if (b === 'safari') window.jQuery.getBrowser = function() { return 'chrome'; };
+              clearInterval(timer);
+            } else if (++t > 100) { clearInterval(timer); }
+          }, 100);
         })();
         """
 

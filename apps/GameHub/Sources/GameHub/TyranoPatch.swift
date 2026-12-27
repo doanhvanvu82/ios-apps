@@ -11,10 +11,14 @@ enum TyranoPatch {
 
     static func applyWebStorageSave(to root: GameResourceRoot) {
         guard let source = root.source(for: configPath),
-              let data = source.read(offset: 0, count: source.fileSize),
-              let patched = webStorageConfig(data) else { return }
+              let data = source.read(offset: 0, count: source.fileSize) else { return }
+        var patched = webStorageConfig(data)
+        // iPhone (WebKit) không phát được .m4a (error 4) nhưng phát được .ogg
+        // (Vorbis) → ép mediaFormatDefault=ogg để Howler dùng đúng .ogg có sẵn.
+        if let ogg = oggConfig(patched ?? data) { patched = ogg }
+        guard let patched else { return }
         root.virtualFiles[configPath] = patched
-        AppLog.info("Tyrano: configSave=file → webstorage")
+        AppLog.info("Tyrano: configSave=file → webstorage + mediaFormatDefault=ogg")
     }
 
     /// Trả nil nếu không cần sửa. Xử lý theo byte (Latin-1) để giữ nguyên
@@ -24,6 +28,17 @@ enum TyranoPatch {
         let patched = text.replacingOccurrences(
             of: #"(?m)^(\s*;\s*configSave\s*=\s*)file(\s*)$"#,
             with: "$1webstorage$2",
+            options: .regularExpression)
+        return patched == text ? nil : patched.data(using: .isoLatin1)
+    }
+
+    /// Đổi mọi dòng `;mediaFormatDefault=...` thành `ogg` (m4a không phát được
+    /// trên WebKit iOS). Trả nil nếu không có dòng cần đổi.
+    static func oggConfig(_ data: Data) -> Data? {
+        guard let text = String(data: data, encoding: .isoLatin1) else { return nil }
+        let patched = text.replacingOccurrences(
+            of: #"(?m)^(\s*;\s*mediaFormatDefault\s*=\s*)\w+(\s*)$"#,
+            with: "$1ogg$2",
             options: .regularExpression)
         return patched == text ? nil : patched.data(using: .isoLatin1)
     }

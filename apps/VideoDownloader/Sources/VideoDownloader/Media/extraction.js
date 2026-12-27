@@ -211,18 +211,28 @@
                 walkJSON(data, 0);
             } catch (e) {}
         }
+        // Douyin/TikTok embed data trong window._ROUTER_DATA
+        if (window._ROUTER_DATA) {
+            try { walkJSON(window._ROUTER_DATA, 0); } catch (e) {}
+        }
         if (window.__INITIAL_STATE__) {
             try { walkJSON(window.__INITIAL_STATE__, 0); } catch (e) {}
         }
     }
 
     function walkJSON(obj, depth) {
-        if (!obj || depth > 6) return;
+        if (!obj || depth > 8) return;
         if (typeof obj === 'string') {
             if (obj.indexOf('http') === 0 && (obj.indexOf('.m3u8') >= 0 || obj.indexOf('.mp4') >= 0 || obj.indexOf('.mpd') >= 0)) remember(obj);
+            // Douyin/TikTok: URL trong body JSON (không có extension)
+            else if (obj.indexOf('aweme') >= 0 && obj.indexOf('play') >= 0) remember(obj);
             return;
         }
         if (typeof obj !== 'object') return;
+        // Douyin: video.play_addr.url_list (mảng URL trong object lồng sâu)
+        if (obj.url_list && Array.isArray(obj.url_list)) {
+            for (var i = 0; i < obj.url_list.length; i++) remember(obj.url_list[i]);
+        }
         var keys = Array.isArray(obj) ? obj.map(function (_, i) { return i; }) : Object.keys(obj);
         for (var i = 0; i < keys.length; i++) walkJSON(obj[keys[i]], depth + 1);
     }
@@ -285,6 +295,9 @@
         if (lower.indexOf('.mpd') >= 0 || lower.indexOf('mime_type=video_dash') >= 0) return 2;
         if (lower.indexOf('.mp4') >= 0 || lower.indexOf('.webm') >= 0 || lower.indexOf('.mov') >= 0 ||
             lower.indexOf('mime_type=video_mp4') >= 0 || lower.indexOf('get_file') >= 0) return 1;
+        // Douyin/TikTok (aweme.snssdk.com / bytedance): URL không có extension, tải thẳng được
+        if (lower.indexOf('snssdk.com') >= 0 && lower.indexOf('play') >= 0) return 1;
+        if (lower.indexOf('bytedance') >= 0 && lower.indexOf('video') >= 0) return 1;
         return 0;
     }
 
@@ -300,6 +313,13 @@
         return false;
     }
 
+    function cleanUrl(url) {
+        // Douyin: /playwm/ (watermark) → /play/ (không watermark)
+        var cleaned = url;
+        if (cleaned.indexOf('/playwm/') >= 0) cleaned = cleaned.replace('/playwm/', '/play/');
+        return cleaned;
+    }
+
     function buildResult() {
         // Cloudflare: KHÔNG coi script challenge ẩn là chặn (trang đã qua xác minh vẫn chèn
         // /cdn-cgi/challenge-platform). Chỉ khi tiêu đề là trang chặn thật.
@@ -308,7 +328,9 @@
             pageTitle.indexOf('checking your browser') >= 0) {
             return { error: 'CLOUDFLARE_CHALLENGE: Trang web yêu cầu xác minh trình duyệt' };
         }
-        var list = candidateList().filter(function (c) { return !isSegment(c.url) && classify(c.url) > 0; });
+        var list = candidateList()
+            .filter(function (c) { return !isSegment(c.url) && classify(c.url) > 0; })
+            .map(function (c) { return { url: cleanUrl(c.url), fromElement: c.fromElement }; });
         if (!list.length) return { error: 'Khong tim thay video tren trang nay' };
         list.sort(function (a, b) {
             var adA = looksLikeAd(a.url) ? 0 : 1, adB = looksLikeAd(b.url) ? 0 : 1;

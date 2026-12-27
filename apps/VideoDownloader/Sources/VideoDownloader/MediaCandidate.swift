@@ -30,6 +30,8 @@ struct MediaCandidate: Equatable {
         if path.hasSuffix(".mpd") || s.contains("mime_type=video_dash") || s.contains(".mpd?") { return .dash }
         if path.hasSuffix(".mp4") || path.hasSuffix(".webm") || path.hasSuffix(".mov") || path.hasSuffix(".m4v") ||
             s.contains("mime_type=video_mp4") || s.contains("get_file") { return .fileFront }
+        // Douyin/TikTok CDN (aweme.snssdk.com): URL không có extension, tải thẳng .mp4
+        if s.contains("snssdk.com") && s.contains("play") { return .fileFront }
         return .unknown
     }
 

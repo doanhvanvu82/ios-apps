@@ -220,9 +220,12 @@ def run_extraction(url: str, output_dir: Path, wait_time: int = 30):
         else:
             print(f"   ⏱️ Extraction timeout after {wait_time}s")
         
-        # Final screenshot
+        # Final screenshot (bỏ qua nếu trang treo font — không chặn kết quả trích xuất)
         screenshot_path = output_dir / "screenshot.png"
-        page.screenshot(path=str(screenshot_path), full_page=True)
+        try:
+            page.screenshot(path=str(screenshot_path), full_page=False, timeout=5000)
+        except Exception as e:
+            print(f"   ⚠️ Screenshot skipped: {e}")
         
         # Save HTML
         html_path = output_dir / "page.html"

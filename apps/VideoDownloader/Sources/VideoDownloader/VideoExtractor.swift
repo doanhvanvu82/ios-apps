@@ -452,6 +452,16 @@ extension VideoExtractor: WKNavigationDelegate {
         let urlString = navigationAction.request.url?.absoluteString ?? ""
         let isVideoNav = isVideoNavigation(urlString)
         AppLog.info("VideoExtractor: decidePolicyFor: \(urlString), isDownloadingVideo: \(isDownloadingVideo), isVideoNav: \(isVideoNav)")
+
+        // Trang chia sẻ (Douyin/TikTok…) tự chuyển hướng sang URL scheme riêng (vd snssdk1128://)
+        // để mở app → WKWebView lỗi -1002 "URL không được hỗ trợ" và bỏ luôn trang gốc.
+        // Chặn: giữ webview ở trang HTML, nơi script đọc được _ROUTER_DATA (URL video).
+        if let scheme = navigationAction.request.url?.scheme?.lowercased(), !scheme.isEmpty,
+           scheme != "http", scheme != "https", scheme != "about" {
+            AppLog.info("VideoExtractor: chặn URL scheme \(scheme) — giữ trang gốc")
+            decisionHandler(.cancel)
+            return
+        }
         
         // Capture headers when navigating to video files
         let request = navigationAction.request
