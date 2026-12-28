@@ -30,11 +30,11 @@
 		</dict>
 	</dict>
 	<key>CFBundleShortVersionString</key>
-	<string>2.49</string>
+	<string>2.54</string>
 	<key>CFBundleVersion</key>
-	<string>149</string>
+	<string>154</string>
 	<key>GameHubDevServer</key>
-	<string>http://192.168.1.212:8765</string>
+	<string>http://192.168.4.200:8765</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

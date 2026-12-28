@@ -24,6 +24,7 @@ enum EngineRuntime {
     case ruffle
     case renpy
     case renpy85
+    case renpy82
 
     /// Thư mục chứa runtime trong bundle của app.
     var directoryName: String {
@@ -36,6 +37,7 @@ enum EngineRuntime {
         case .ruffle: return "ruffle"
         case .renpy: return "renpy"
         case .renpy85: return "renpy85"
+        case .renpy82: return "renpy82"
         }
     }
 
@@ -87,7 +89,7 @@ enum EngineRuntime {
             return nil
         case .ruffle:
             return ruffleIndexHTML(title: title, swfName: swfName)
-        case .renpy, .renpy85:
+        case .renpy, .renpy85, .renpy82:
             // RenPyNative tự đọc index.html của runtime (cần dựng game.zip trước).
             return nil
         }

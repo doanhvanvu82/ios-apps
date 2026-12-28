@@ -199,12 +199,14 @@ final class LocalWebServer {
     }
     #endif
 
-    /// `X.mp4` ↔ `X.webm`.
+    /// `X.mp4` ↔ `X.webm`, `X.ogv` → `X.mp4` (iPhone không phát được VP8/OGV —
+    /// video `.ogv` đã được transcode sang `.mp4` lúc phân loại game).
     static func alternateVideoPath(_ path: String) -> String? {
         let ns = path as NSString
         switch ns.pathExtension.lowercased() {
         case "mp4": return ns.deletingPathExtension + ".webm"
         case "webm": return ns.deletingPathExtension + ".mp4"
+        case "ogv": return ns.deletingPathExtension + ".mp4"
         default: return nil
         }
     }
@@ -274,6 +276,16 @@ final class LocalWebServer {
 
         var source = root.source(for: cleanPath)
         var contentEncoding: String?
+
+        // iPhone không phát được video VP8/OGV (.ogv) — nếu đã transcode sang
+        // .mp4 cùng tên thì trả MP4 thay OGV. Khác mp4↔webm (chỉ fallback khi
+        // thiếu file), ogv luôn ưu tiên mp4 nếu có.
+        if source != nil, cleanPath.lowercased().hasSuffix(".ogv"),
+           let alt = Self.alternateVideoPath(cleanPath),
+           let altSource = root.source(for: alt) {
+            source = altSource
+            cleanPath = alt
+        }
 
         if source == nil {
             // Game web nén sẵn: `<name>.data.br`, `<name>.wasm.br`… Loader yêu cầu

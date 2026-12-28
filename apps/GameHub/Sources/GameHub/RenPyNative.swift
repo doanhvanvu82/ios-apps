@@ -18,7 +18,7 @@ import ZIPFoundation
 enum RenPyNative {
     /// Runtime web đi kèm theo nhánh major.minor. Module Cython trong wasm phải
     /// khớp mã Python của `renpy/` → chỉ nhận game cùng nhánh.
-    static let runtimes: [String: EngineRuntime] = ["8.3": .renpy, "8.5": .renpy85]
+    static let runtimes: [String: EngineRuntime] = ["8.2": .renpy82, "8.3": .renpy, "8.5": .renpy85]
     static var supportedVersions: String { runtimes.keys.sorted().map { $0 + ".x" }.joined(separator: ", ") }
 
     static func runtime(forVersion version: String) -> EngineRuntime? {

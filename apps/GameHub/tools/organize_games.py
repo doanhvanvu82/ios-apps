@@ -63,6 +63,33 @@ def list_dirs(path):
     return sorted(e for e in os.listdir(path) if os.path.isdir(os.path.join(path, e)))
 
 
+def transcode_ogv(game_path):
+    """iPhone WebKit không phát được video VP8/OGV (.ogv) — transcode sang
+    .mp4 (H.264+AAC) cùng tên để server app tự trả MP4 khi game xin .ogv."""
+    if shutil.which("ffmpeg") is None:
+        return 0
+    done = 0
+    for dp, _dns, fns in os.walk(game_path):
+        for fn in fns:
+            if not fn.lower().endswith(".ogv"):
+                continue
+            src = os.path.join(dp, fn)
+            dst = src[:-4] + ".mp4"
+            if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+                continue
+            print(f"  ⏳ transcode {os.path.relpath(src, game_path)} …", flush=True)
+            r = subprocess.run(
+                ["ffmpeg", "-y", "-i", src, "-c:v", "libx264", "-preset", "fast",
+                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-c:a", "aac", dst],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if r.returncode == 0:
+                done += 1
+            else:
+                os.path.exists(dst) and os.remove(dst)
+                print(f"  ⚠️ transcode lỗi: {os.path.relpath(src, game_path)}")
+    return done
+
+
 def move(path, group):
     src_root = os.path.dirname(path)
     name = os.path.basename(path)
@@ -79,6 +106,9 @@ def move(path, group):
     os.makedirs(dest_root, exist_ok=True)
     shutil.move(path, dst)
     print(f"✅ {name} → {group}/")
+    if group == WAITING:
+        if transcode_ogv(dst):
+            print(f"   ↳ đã transcode .ogv → .mp4")
     return True
 
 
