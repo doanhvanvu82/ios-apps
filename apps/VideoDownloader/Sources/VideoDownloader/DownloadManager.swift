@@ -125,7 +125,7 @@ final class DownloadItem: Identifiable, ObservableObject {
     private func startHLS(playlistURL: URL) {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let directory = documents.appendingPathComponent("VideoDownloader/Downloads", isDirectory: true)
-        let name = Self.fileName(for: originalURL)
+        let name = BackgroundDownloader.uniqueName()
         var options = HLSDownloader.Options(headers: getCapturedHeaders(), cookies: getCookies())
         options.referer = originalURL.absoluteString
 
@@ -147,15 +147,9 @@ final class DownloadItem: Identifiable, ObservableObject {
         }
     }
 
-    /// Tên file từ URL gốc của trang (bỏ query, ký tự lạ).
-    static func fileName(for url: URL) -> String {
-        var base = url.host.map { $0.replacingOccurrences(of: "www.", with: "") } ?? "video"
-        if let last = url.pathComponents.last(where: { !$0.isEmpty && $0 != "/" }) {
-            base += "-" + last
-        }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-        base = String(base.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }.prefix(80))
-        return base.isEmpty ? UUID().uuidString : base
+    /// Tên file: thời gian + hậu tố ngẫu nhiên — không phụ thuộc URL, không trùng nhau.
+    static func fileName() -> String {
+        return BackgroundDownloader.uniqueName()
     }
 
     func cancel() {

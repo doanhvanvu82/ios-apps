@@ -22,7 +22,7 @@
     }
 
     // Mỗi frame giữ danh sách ứng viên riêng (giai đoạn 1: hook fetch/XHR chạy ở mọi frame).
-    var state = (window.__vdExtractor = window.__vdExtractor || { candidates: {}, headers: {}, headerURL: null });
+    var state = (window.__vdExtractor = window.__vdExtractor || { candidates: {}, headers: {}, headerURL: null, coverURL: null });
     var hasSentResult = false;
     var isMainFrame = (window === window.top);
 
@@ -232,6 +232,17 @@
         // Douyin: video.play_addr.url_list (mảng URL trong object lồng sâu)
         if (obj.url_list && Array.isArray(obj.url_list)) {
             for (var i = 0; i < obj.url_list.length; i++) remember(obj.url_list[i]);
+            // Ảnh bìa (cover) của Douyin/TikTok: URL trong url_list có từ image/cover, không phải video
+            if (!state.coverURL) {
+                for (var i = 0; i < obj.url_list.length; i++) {
+                    var u = String(obj.url_list[i]).toLowerCase();
+                    if ((u.indexOf('image') >= 0 || u.indexOf('cover') >= 0) &&
+                        u.indexOf('mp4') < 0 && u.indexOf('m3u8') < 0 && u.indexOf('play') < 0) {
+                        state.coverURL = obj.url_list[i];
+                        break;
+                    }
+                }
+            }
         }
         var keys = Array.isArray(obj) ? obj.map(function (_, i) { return i; }) : Object.keys(obj);
         for (var i = 0; i < keys.length; i++) walkJSON(obj[keys[i]], depth + 1);
@@ -347,7 +358,8 @@
         return {
             videoURL: best.url,
             title: document.title || '',
-            thumbnail: (element && element.poster) || '',
+            // Ưu tiên poster từ <video>; không thì cover từ JSON Douyin/TikTok
+            thumbnail: (element && element.poster) || state.coverURL || '',
             duration: element && isFinite(element.duration) ? element.duration : null
         };
     }

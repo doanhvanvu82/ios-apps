@@ -14,8 +14,15 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
     private var activeDownloads: [String: DownloadItem] = [:]
     private let sessionLock = NSLock()
 
-    private override init() {
-        super.init()
+    /// Tên file: thời gian + hậu tố ngẫu nhiên → không trùng nhau, không phụ thuộc URL
+    /// (title video hiển thị riêng trong UI, không cần để tên file "đọc được").
+    static func uniqueName() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let stamp = formatter.string(from: Date())
+        let tail = String(UUID().uuidString.prefix(4).lowercased())
+        return "video-\(stamp)-\(tail)"
     }
 
     func configure() {
@@ -154,9 +161,7 @@ final class BackgroundDownloader: NSObject, URLSessionDownloadDelegate {
 
         try? fileManager.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
 
-        let url = downloadTask.originalRequest?.url
-        var baseName = url?.lastPathComponent ?? UUID().uuidString
-        if baseName.isEmpty { baseName = UUID().uuidString }
+        var baseName = Self.uniqueName()
 
         let knownVideoExts: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi"]
         let existingExt = (baseName as NSString).pathExtension.lowercased()
