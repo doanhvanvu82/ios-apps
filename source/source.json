@@ -20,7 +20,7 @@
         {
           "version": "1.83",
           "buildVersion": "83",
-          "date": "2026-12-28T02:40:31+00:00",
+          "date": "2026-12-28T03:01:44+00:00",
           "localizedDescription": "Build 83",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/AdsBlocker-1.83-83.ipa",
           "size": 2153922
@@ -48,7 +48,7 @@
         {
           "version": "2.49",
           "buildVersion": "149",
-          "date": "2026-12-28T02:40:31+00:00",
+          "date": "2026-12-28T03:01:44+00:00",
           "localizedDescription": "Build 149",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/GameHub-2.49-149.ipa",
           "size": 84891043
@@ -76,7 +76,7 @@
         {
           "version": "1.79",
           "buildVersion": "79",
-          "date": "2026-12-28T02:40:31+00:00",
+          "date": "2026-12-28T03:01:44+00:00",
           "localizedDescription": "Build 79",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/Mangalate-1.79-79.ipa",
           "size": 377970
@@ -104,7 +104,7 @@
         {
           "version": "2.16",
           "buildVersion": "116",
-          "date": "2026-12-28T02:40:31+00:00",
+          "date": "2026-12-28T03:01:44+00:00",
           "localizedDescription": "Build 116",
           "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/MyDrive-2.16-116.ipa",
           "size": 1214157
@@ -123,19 +123,19 @@
       "localizedDescription": "Bản build mới nhất từ máy tính trong mạng nhà.",
       "iconURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader.png",
       "tintColor": "#738CFF",
-      "version": "2.05",
+      "version": "2.11",
       "versionDate": "2026-12-28",
-      "versionDescription": "Build 105",
-      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-2.05-105.ipa",
-      "size": 617177,
+      "versionDescription": "Build 111",
+      "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-2.11-111.ipa",
+      "size": 628460,
       "versions": [
         {
-          "version": "2.05",
-          "buildVersion": "105",
-          "date": "2026-12-28T02:40:31+00:00",
-          "localizedDescription": "Build 105",
-          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-2.05-105.ipa",
-          "size": 617177
+          "version": "2.11",
+          "buildVersion": "111",
+          "date": "2026-12-28T03:01:44+00:00",
+          "localizedDescription": "Build 111",
+          "downloadURL": "https://github.com/doanhvanvu82/ios-apps/releases/download/builds/VideoDownloader-2.11-111.ipa",
+          "size": 628460
         }
       ],
       "appPermissions": {
