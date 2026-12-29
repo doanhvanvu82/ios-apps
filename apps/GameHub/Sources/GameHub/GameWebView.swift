@@ -32,6 +32,8 @@ struct GameWebView: UIViewRepresentable {
     /// Engine của game đang mở — quyết định polyfill JS cần inject
     /// (vd: TyranoBuilder cần stub `require('fs')` vì configSave=file).
     var engine: EngineKind = .unknown
+    /// Game Tyrano có `clickdetect()` trong functions.ks (xem GameLaunch).
+    var tyranoClickdetect: Bool = false
     /// Được gọi 1 lần sau khi WebView tạo xong (để GamePlayView giữ tham chiếu bắn phím).
     var onWebViewReady: ((WKWebView) -> Void)?
     /// Trang chính load xong (`didFinish`) — GamePlayView ẩn màn khởi động.
@@ -44,7 +46,7 @@ struct GameWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []  // autoplay audio/video (game cần)
-        for script in PageScripts.all(engine: engine) {
+        for script in PageScripts.all(engine: engine, tyranoClickdetect: tyranoClickdetect) {
             config.userContentController.addUserScript(WKUserScript(
                 source: script.source, injectionTime: .atDocumentStart, forMainFrameOnly: script.mainFrameOnly))
         }
@@ -372,6 +374,12 @@ struct GameWebView: UIViewRepresentable {
                     button: \(button), bubbles: true, cancelable: true,
                     view: window, clientX: cx, clientY: cy
                 });
+                // MouseEvent tổng hợp luôn có offsetX/Y=0 → game dùng offsetX để
+                // phân biệt vùng bấm (vd Tyrano clickdetect) sẽ hiểu lầm là góc (0,0).
+                try {
+                  Object.defineProperty(click, 'offsetX', { value: cx, configurable: true });
+                  Object.defineProperty(click, 'offsetY', { value: cy, configurable: true });
+                } catch (e) {}
                 target.dispatchEvent(click);
             }
             return true;

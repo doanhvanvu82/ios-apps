@@ -8,6 +8,10 @@ struct GameLaunch {
     let root: GameResourceRoot
     /// Đường dẫn + query của trang đầu, vd `/index.html?webdavUrl=/&loadMode=lazy`.
     let entry: String
+    /// Game Tyrano có tự viết `clickdetect()` (functions.ks đọc offset
+    /// để phân vùng Home/Next/Prv) — cần vá click nặng riêng (xem
+    /// PageScripts.tyranoRealClickFix). Game Tyrano thường không cần.
+    var tyranoClickdetect: Bool = false
 
     enum Failure: LocalizedError {
         case resource(String)
@@ -61,6 +65,17 @@ struct GameLaunch {
             break
         }
 
+        // Game Tyrano tự viết clickdetect() trong functions.ks (vd Underground
+        // Idol) → cần script vá click nặng ở PageScripts. Game Tyrano khác
+        // không có hàm này nên không cần.
+        var tyranoClickdetect = false
+        if engine == .tyranoBuilder,
+           let src = root.source(for: "data/scenario/functions.ks"),
+           let data = src.read(offset: 0, count: src.fileSize),
+           let text = String(data: data, encoding: .utf8) {
+            tyranoClickdetect = text.contains("clickdetect")
+        }
+
         // Game .asar: index.html nằm ở gốc archive.
         if !isAsar, root.customIndexHTML == nil, root.source(for: "index.html") == nil {
             AppLog.error("Không có index.html — entry: \(entryPath ?? "-"), engine: \(engine.rawValue)")
@@ -83,7 +98,7 @@ struct GameLaunch {
             entry += "?webdavUrl=/&loadMode=lazy&renderer=software"
             if root.source(for: "data.xp3") != nil { entry += "&entry=data.xp3" }
         }
-        return GameLaunch(root: root, entry: entry)
+        return GameLaunch(root: root, entry: entry, tyranoClickdetect: tyranoClickdetect)
     }
 
     /// Godot export "Embed PCK": pck nằm cuối `.exe` → phục vụ đoạn đó dưới

@@ -63,30 +63,64 @@ def list_dirs(path):
     return sorted(e for e in os.listdir(path) if os.path.isdir(os.path.join(path, e)))
 
 
-def transcode_ogv(game_path):
-    """iPhone WebKit không phát được video VP8/OGV (.ogv) — transcode sang
-    .mp4 (H.264+AAC) cùng tên để server app tự trả MP4 khi game xin .ogv."""
+def _video_codec(path):
+    """Codec video của file (vd 'av1', 'h264', 'vp9') — '' nếu không đọc được."""
+    if shutil.which("ffprobe") is None:
+        return ""
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=codec_name", "-of", "csv=p=0", path],
+        capture_output=True, text=True)
+    return r.stdout.strip().lower()
+
+
+def transcode_videos(game_path):
+    """iPhone WebKit không phát được:
+    - video VP8/OGV (.ogv)           → transcode sang .mp4 cùng tên
+    - video AV1 trong .mp4           → transcode sang H.264, ghi đè cùng tên
+      (giữ bản AV1 ở `<tên>.av1.mp4`)
+    Cả hai trường hợp đều để server app trả H.264 khi game xin file gốc troops."""
     if shutil.which("ffmpeg") is None:
         return 0
     done = 0
     for dp, _dns, fns in os.walk(game_path):
         for fn in fns:
-            if not fn.lower().endswith(".ogv"):
-                continue
-            src = os.path.join(dp, fn)
-            dst = src[:-4] + ".mp4"
-            if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
-                continue
-            print(f"  ⏳ transcode {os.path.relpath(src, game_path)} …", flush=True)
-            r = subprocess.run(
-                ["ffmpeg", "-y", "-i", src, "-c:v", "libx264", "-preset", "fast",
-                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-c:a", "aac", dst],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if r.returncode == 0:
-                done += 1
-            else:
-                os.path.exists(dst) and os.remove(dst)
-                print(f"  ⚠️ transcode lỗi: {os.path.relpath(src, game_path)}")
+            low = fn.lower()
+            if low.endswith(".ogv"):
+                src = os.path.join(dp, fn)
+                dst = src[:-4] + ".mp4"
+                if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+                    continue
+                print(f"  ⏳ transcode {os.path.relpath(src, game_path)} …", flush=True)
+                r = subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", src, "-c:v", "libx264", "-preset", "fast",
+                     "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-c:a", "aac", dst],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if r.returncode == 0:
+                    done += 1
+                else:
+                    os.path.exists(dst) and os.remove(dst)
+                    print(f"  ⚠️ transcode lỗi: {os.path.relpath(src, game_path)}")
+            elif low.endswith(".mp4"):
+                src = os.path.join(dp, fn)
+                if _video_codec(src) != "av1":
+                    continue
+                bak = src[:-4] + ".av1.mp4"
+                tmp = src[:-4] + ".h264.mp4"
+                print(f"  ⏳ transcode AV1 {os.path.relpath(src, game_path)} …", flush=True)
+                r = subprocess.run(
+                    ["ffmpeg", "-y", "-v", "error", "-i", src, "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                     "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
+                     "-movflags", "+faststart", "-c:a", "aac", "-b:a", "192k", tmp],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if r.returncode == 0 and os.path.getsize(tmp) > 1000:
+                    if not os.path.exists(bak):
+                        os.rename(src, bak)
+                    os.rename(tmp, src)
+                    done += 1
+                else:
+                    os.path.exists(tmp) and os.remove(tmp)
+                    print(f"  ⚠️ transcode AV1 lỗi: {os.path.relpath(src, game_path)}")
     return done
 
 
@@ -107,8 +141,8 @@ def move(path, group):
     shutil.move(path, dst)
     print(f"✅ {name} → {group}/")
     if group == WAITING:
-        if transcode_ogv(dst):
-            print(f"   ↳ đã transcode .ogv → .mp4")
+        if transcode_videos(dst):
+            print(f"   ↳ đã transcode video (OGV/AV1) → H.264")
     return True
 
 

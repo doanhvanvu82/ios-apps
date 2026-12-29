@@ -11,7 +11,7 @@ enum PageScripts {
         let mainFrameOnly: Bool
     }
 
-    static func all(engine: EngineKind) -> [Script] {
+    static func all(engine: EngineKind, tyranoClickdetect: Bool = false) -> [Script] {
         var scripts: [Script] = []
         // Chạm không ăn (nút/overlay của game không phản hồi) → log phần tử nhận chạm và
         // xem `click` có tới nơi không. Chỉ 40 lần chạm đầu để log không phình.
@@ -80,6 +80,25 @@ enum PageScripts {
             // audio error code 4, game kẹt ở title. Ép getBrowser trả "chrome"
             // để Howler giữ nguyên .ogg (iPhone WebKit phát được ogg/Vorbis).
             scripts.append(Script(source: tyranoOggFix, mainFrameOnly: true))
+            // Game Tyrano có thể tự viết clickdetect() (functions.ks) đọc
+            // e.offsetX/e.offsetY để định vùng bấm (Home/Next/Prv). WebKit
+            // sinh click tổng hợp toạ (0,0) sau chạm → (0,0) rơi vào mọi
+            // vùng góc-trên-trái → nhảy về title. Vá cho TẤT CẢ game
+            // TyranoBuilder (không chỉ game nào có clickdetect): ghi toạ
+            // touch thật rồi ép offset của click tổng hợp (0,0) thành toạ
+            // chạm tương đối phần tử nhận click. Click có toạ thật không
+            // bị đụng, không chặn sự kiện.
+            scripts.append(Script(source: tyranoClickOffsetFix, mainFrameOnly: true))
+            // Riêng game có clickdetect (dưới dạng functions.ks nhúng trong
+            // exe/asar của Underground Idol) thì phải ép cho MỖI click thật
+            // nhận được toạ đúng — vì WebKit không sinh click tin cậy sau
+            // touch (preventDefault trong key_mouse) nên clickdetect chỉ nhận
+            // click tổng hợp. Ép offset = toạ layer (tương đối
+            // .layer_event_click) để Home/Ng-Phải/Ng-Trái đúng hướng dẫn.
+            // Flag do GameLaunch đọc từ root (source functions.ks) rồi truyền vào.
+            if tyranoClickdetect {
+                scripts.append(Script(source: tyranoRealClickFix, mainFrameOnly: true))
+            }
         }
         return scripts
     }
@@ -291,6 +310,151 @@ enum PageScripts {
               clearInterval(timer);
             } else if (++t > 100) { clearInterval(timer); }
           }, 100);
+        })();
+        """
+
+    private static let tyranoClickOffsetFix = """
+        (function() {
+          // Game điều khiển theo VỊ TRÍ chạm: clickdetect() trong functions.ks
+          // so e.offsetX/e.offsetY với sf.x1/sf.y1 (80×70): góc trên-trái →
+          // Home (jump title.ks), nửa phải → NextCut, nửa trái → PrvCut —
+          // đúng như màn hướng dẫn trong game.
+          // Trên iPhone, touchSwipe (jquery.touchSwipe) tự bắn click tổng hợp
+          // KHÔNG toạ độ (clientX/Y = offsetX/Y = 0) sau mỗi cú chạm →
+          // clickdetect luôn thấy (0,0) → Home → nhảy về title dù bấm giữa.
+          // Sửa: gán lại offset = vị trí cú chạm thật (tương đối phần tử nhận
+          // click) để điều khiển đúng Home / trái / phải. Không chặn sự kiện.
+          var last = null, lastAt = 0;
+          function remember(e) {
+            var t = e.changedTouches && e.changedTouches[0];
+            if (t) { last = { x: t.clientX, y: t.clientY }; lastAt = Date.now(); }
+          }
+          window.addEventListener('touchstart', remember, true);
+          window.addEventListener('touchmove', remember, true);
+          window.addEventListener('touchend', remember, true);
+          window.addEventListener('click', function(e) {
+            var cx = e.clientX || 0, cy = e.clientY || 0;
+            if (cx || cy) return;               // click thật có toạ — giữ nguyên
+            if (!last) return;                  // không có cú chạm nào trước đó
+            if (Date.now() - lastAt > 600) return;  // không phải click do cú chạm này
+            var r = { left: 0, top: 0 };
+            var t = e.target;
+            if (t && t.getBoundingClientRect) r = t.getBoundingClientRect();
+            try {
+              Object.defineProperty(e, 'offsetX', { value: last.x - r.left, configurable: true });
+              Object.defineProperty(e, 'offsetY', { value: last.y - r.top, configurable: true });
+              Object.defineProperty(e, 'clientX', { value: last.x, configurable: true });
+              Object.defineProperty(e, 'clientY', { value: last.y, configurable: true });
+            } catch (_) {}
+          }, true);
+        })();
+        """
+
+    private static let tyranoRealClickFix = """
+        (function() {
+          // Game điều khiển bằng vị trí chạm (functions.ks clickdetect) +
+          // nút @button (thumbnail chương, sao xếp thứ tự, Play, Home...).
+          // Trên iPhone WebKit không phát click tin cậy sau preventDefault
+          // touchend; touchSwipe lại phát thêm click tổng hợp toạ (0,0) vào
+          // .layer_event_click → nextOrder() (nhảy sai / về title).
+          // Cách làm đúng như PC: mỗi cú chạm = ĐÚNG 1 click vào phần tử
+          // dưới ngón tay (elementFromPoint):
+          //   - trúng nút event-setting-element → phát click lên chính nút đó
+          //     (chạy exp f.addchap / f.chpbtn / target jump). Click còn lại
+          //     trong cùng cú chạm bị chặn ở capture.
+          //   - đang phát video/cut (drama===false) → phát click lên window
+          //     với offset đúng so với .layer_event_click cho clickdetect
+          //     quyết định Home/Prv/Next.
+          //   - đọc thoại (drama===true, không có nút trên màn) → phát click
+          //     lên .layer_event_click để nextOrder tiến thoại.
+          var touches = {};
+          function ptOf(e) {
+            var t = (e.changedTouches && e.changedTouches[0]) || null;
+            return t ? { x: t.clientX, y: t.clientY } : null;
+          }
+          function state() {
+            var o = { drama: null, tf: null };
+            try {
+              var tf = window.TYRANO && window.TYRANO.kag && window.TYRANO.kag.variable && window.TYRANO.kag.variable.tf;
+              if (tf) { o.tf = tf; o.drama = tf.drama; }
+            } catch (_) {}
+            return o;
+          }
+          function makeClick(x, y, el, isButton) {
+            var ev = new MouseEvent('click', {
+              bubbles: true, cancelable: true, view: window,
+              clientX: x, clientY: y
+            });
+            ev.__ghRealClick = true;
+            try {
+              // Nút @button ở hàng trên cùng (sao chương y≈62–66) nằm trong
+              // vùng Home của clickdetect (pageX<80 && pageY<70) vì màn
+              // iPhone thấp hơn PC → bấm sao vừa addchap vừa jump title.
+              // Đặt offset ngoài vùng Home cho click trên nút.
+              var r = (!isButton && el && el.getBoundingClientRect) ? el.getBoundingClientRect() : { left: 0, top: 0 };
+              Object.defineProperty(ev, 'offsetX', { value: isButton ? 9999 : x - r.left, configurable: true });
+              Object.defineProperty(ev, 'offsetY', { value: isButton ? 9999 : y - r.top, configurable: true });
+            } catch (_) {}
+            return ev;
+          }
+          function buttonAt(x, y) {
+            var el = document.elementFromPoint(x, y);
+            while (el && el !== document.body) {
+              if (el.classList && el.classList.contains('event-setting-element')) return el;
+              el = el.parentElement;
+            }
+            return null;
+          }
+          window.addEventListener('touchstart', function(e) {
+            var p = ptOf(e); if (p) touches[Date.now()] = p;
+          }, true);
+          window.addEventListener('touchend', function(e) {
+            var pt = ptOf(e);
+            if (!pt) return;
+            e.__ghTs = Date.now();
+            var st = state();
+            setTimeout(function() {
+              var btn = buttonAt(pt.x, pt.y);
+              if (btn) {
+                btn.dispatchEvent(makeClick(pt.x, pt.y, btn, true));
+                return;
+              }
+              if (st.drama === false) {
+                var layer = document.querySelector('.layer_event_click') || document.body;
+                window.dispatchEvent(makeClick(pt.x, pt.y, layer));
+              } else if (st.drama === true) {
+                // Chỉ tiến thoại khi không có nút @button; màn có nút
+                // (title/chapter/menu) tuyệt đối không phát lên layer.
+                var hasB = !!document.querySelector('.event-setting-element');
+                if (!hasB) {
+                  var l2 = document.querySelector('.layer_event_click');
+                  if (l2 && getComputedStyle(l2).display !== 'none') l2.dispatchEvent(makeClick(pt.x, pt.y, l2));
+                }
+              }
+            }, 0);
+          }, true);
+          // Capture guard: chặn mọi click không phải của script này nếu:
+          //   - drama===false (chế độ cut — chỉ clickdetect được quyết định);
+          //   - màn có nút @button: chặn click rơi vào layer/click thứ 2 trở
+          //     lên trong 500ms (touchSwipe phát thêm sau cú chạm của script).
+          window.addEventListener('click', function(e) {
+            if (e.__ghRealClick) return;
+            var st = state();
+            if (st.drama === false) { e.stopImmediatePropagation(); return; }
+            var t = e.target;
+            var cls = t && t.className ? String(t.className) : '';
+            if (cls.indexOf('event-setting-element') !== -1) {
+              // Chỉ cho click do script phát (xem touchend) tới nút. Click
+              // tổng hợp/thật khác (touchSwipe/WebKit) có thể gọi handler
+              // 2 lần cho 1 cú chạm → nút sao toggle 2 lần (huỷ tác dụng).
+              e.stopImmediatePropagation();
+              return;
+            }
+            var hasButtons = !!document.querySelector('.event-setting-element');
+            if (hasButtons && (cls.indexOf('layer_event_click') !== -1 || cls.indexOf('layer_free') !== -1)) {
+              e.stopImmediatePropagation();
+            }
+          }, true);
         })();
         """
 

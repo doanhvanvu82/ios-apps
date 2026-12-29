@@ -91,6 +91,8 @@ struct GamePlayView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var loadedURL: URL?
+    /// Game Tyrano đang mở có clickdetect() trong functions.ks không (xem GameLaunch).
+    @State private var launchTyranoClickdetect = false
     @State private var loadError: String?
     @State private var server: LocalWebServer?
     /// Holder class cho WebView — xem `WebViewHolder` để biết vì sao không dùng
@@ -134,7 +136,7 @@ struct GamePlayView: View {
                 Color.black.ignoresSafeArea()
 
                 if let url = loadedURL {
-                    GameWebView(url: url, engine: game.engine, onWebViewReady: { wv in
+                    GameWebView(url: url, engine: game.engine, tyranoClickdetect: launchTyranoClickdetect, onWebViewReady: { wv in
                         webViewHolder.attach(wv)
                         loadProgress.attach(wv)
                     }, onPageLoaded: hideLaunchOverlaySoon, onWebProcessTerminated: {
@@ -572,6 +574,7 @@ struct GamePlayView: View {
         }
 
         let webServer = LocalWebServer(root: launch.root)
+        launchTyranoClickdetect = launch.tyranoClickdetect
         do {
             try webServer.start(preferredPort: LocalWebServer.stablePort(for: game.folderName))
             server = webServer
