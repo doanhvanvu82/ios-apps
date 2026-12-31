@@ -83,7 +83,7 @@
       lastGesture = { time: performance.now(), target: target instanceof Element ? target : null };
       const anchor = type === "click" && lastGesture.target && lastGesture.target.closest("a[href]");
       if (anchor && opensNewTab(anchor)) markNewTab(null, anchor.href);
-    }, true);
+    }, { capture: true, passive: true });
   }
 
   const hostOf = (url) => {

@@ -93,7 +93,26 @@ const AUTO = `<!doctype html><html><body style="margin:0">
 // Trang tạm dừng nhúng iframe tên miền khác: iframe cũng phải ngừng ẩn.
 const PAUSED = AUTO.replace("</body>", `<iframe src="https://auto.test/f"></iframe></body>`);
 
+// Lớp phủ trong suốt chèn muộn, bắt mọi sự kiện chạm; bên dưới là nút thật và trang dài để cuộn.
+const OVERLAY = `<!doctype html><html><head><meta name="viewport" content="width=device-width"></head>
+<body style="margin:0;height:5000px">
+  <button id="real" style="position:absolute;left:300px;top:200px;width:200px;height:200px" onclick="hits.push('real')">Đọc</button>
+  <script>
+    window.hits = [];
+    // Có sẵn nhưng ẩn, chỉ đổi style lúc hiện: không kích hoạt lượt quét định kỳ (theo childList).
+    {
+      const a = Object.assign(document.createElement("a"), { id: "cover", href: "https://ads.adnet.test/l" });
+      a.style.cssText = "position:fixed;inset:0;z-index:99999;display:none";
+      for (const type of ["pointerdown", "touchstart", "mousedown", "pointerup", "touchend", "mouseup", "click"])
+        a.addEventListener(type, () => hits.push(type));
+      document.body.append(a);
+    }
+    window.cover = () => { document.getElementById("cover").style.display = "block"; };
+  </script>
+</body></html>`;
+
 const PAGES = {
+  "https://overlay.test/h": OVERLAY,
   "https://auto.test/f": AUTO, "https://paused.test/g": PAUSED,
   "https://news.test/a": NEWS, "https://news.test/real": "<p>Nội dung thật</p>",
   "https://ads.adnet.test/landing": "<p>QUẢNG CÁO</p>", "https://ads.adnet.test/l": "<p>QUẢNG CÁO</p>",
@@ -371,6 +390,51 @@ try {
     await sleep(300);
     assert.equal(await shown(".adsbygoogle"), "none");
     assert.equal(await guardBlocks(), 1);
+  });
+
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y == null ? [] : [{ x: 400, y }] });
+
+  await check("chạm lớp phủ trong suốt: trang không nhận sự kiện nào, không xuyên xuống nút bên dưới; chạm lại là bấm được nút", async () => {
+    await open("https://overlay.test/h");
+    await sleep(1000);
+    await evaluate("cover()");
+    await touch("touchStart", 300);
+    await touch("touchEnd");
+    await sleep(700);
+    assert.equal(await evaluate("location.href"), "https://overlay.test/h");
+    assert.deepEqual(await evaluate("hits"), []);
+    assert.equal(await evaluate("!!document.getElementById('cover')"), false);
+    await touch("touchStart", 300);
+    await touch("touchEnd");
+    await sleep(500);
+    assert.deepEqual(await evaluate("hits"), ["real"]);
+  });
+
+  await check("vuốt trên lớp phủ trong suốt: trang vẫn cuộn, lớp phủ được gỡ dù không có click", async () => {
+    await open("https://overlay.test/h");
+    await sleep(1000);
+    await evaluate("cover()");
+    await touch("touchStart", 400);
+    for (let y = 380; y >= 100; y -= 20) await touch("touchMove", y);
+    await touch("touchEnd");
+    await sleep(700);
+    assert.ok(await evaluate("window.scrollY") > 100, "trang phải cuộn được");
+    assert.deepEqual(await evaluate("hits"), []);
+    assert.equal(await evaluate("!!document.getElementById('cover')"), false);
+    // Do cú chạm gỡ, không phải do lượt quét định kỳ.
+    assert.deepEqual(await evaluate(`__sent.filter((m) => m.kind === "overlay").map((m) => m.reason)`, isoContext("overlay.test")),
+      ["chạm vào lớp phủ trong suốt"]);
+  });
+
+  await check("listener chạm của extension ở window đều passive (không bắt Safari chờ JS mới cuộn)", async () => {
+    for (const contextId of [undefined, isoContext("overlay.test")]) {
+      const { result } = await cdp.send("Runtime.evaluate", { expression: "window", ...(contextId ? { contextId } : {}) });
+      const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId });
+      const touching = listeners.filter((l) => /^(touch|pointer)/.test(l.type));
+      assert.ok(touching.length > 0);
+      assert.deepEqual(touching.filter((l) => !l.passive).map((l) => l.type), []);
+    }
   });
 } finally {
   chrome.kill();

@@ -225,7 +225,8 @@
 
   // Đăng ký ngay khi script nạp (document_start, trước script của trang): trang nào chặn cú chạm ở capture
   // cũng không chặn được listener của mình. Chỉ làm việc khi bảng chọn đang bật (`ui`).
-  for (const type of SWALLOWED) window.addEventListener(type, swallow, true);
+  // Chạm/pointer phải passive (swallow không huỷ chúng): listener nằm trên mọi trang, không passive thì cuộn bị trễ.
+  for (const type of SWALLOWED) window.addEventListener(type, swallow, { capture: true, passive: /^(touch|pointer)/.test(type) });
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("scroll", placeBox, { passive: true });
   window.addEventListener("resize", placeBox);

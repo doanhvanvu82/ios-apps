@@ -613,17 +613,34 @@
     }, 800);
   }
 
-  // Lưới an toàn khi lớp phủ xuất hiện sau thời gian quét: gỡ ngay lúc người dùng chạm vào nó.
-  for (const type of ["pointerdown", "touchstart", "mousedown", "click"]) {
+  // Lưới an toàn khi lớp phủ xuất hiện sau thời gian quét: nuốt trọn cú chạm vào nó rồi gỡ.
+  // Listener chạm phải passive, nếu không Safari chờ JS chạy xong mới cuộn. Passive thì không huỷ được click, nên
+  // lớp phủ được giữ tới click: gỡ ngay ở pointerdown thì click rơi xuống nội dung bên dưới.
+  const TAP_END = new Set(["touchend", "touchcancel", "pointerup"]);
+  let tapped = { target: null, overlay: null };
+  const dropTapped = (overlay) => {
+    if (overlay.isConnected) removeOverlay(overlay, "chạm vào lớp phủ trong suốt");
+    if (tapped.overlay === overlay) tapped = { target: null, overlay: null };
+  };
+  for (const type of ["pointerdown", "touchstart", "mousedown", "pointerup", "pointercancel", "touchend", "touchcancel",
+    "mouseup", "click"]) {
     window.addEventListener(type, (event) => {
       if (!features.ads || siteRules.keepOverlays || !event.isTrusted) return;
-      const target = event.composedPath()[0];
-      const el = overlayAt(target instanceof Element ? target : target?.parentElement);
-      if (!el) return;
-      event.preventDefault();
+      const node = event.composedPath()[0];
+      const target = node instanceof Element ? node : node?.parentElement;
+      // Đo bố cục một lần cho cả chuỗi sự kiện của một cú chạm.
+      if (type === "pointerdown" || target !== tapped.target) tapped = { target, overlay: overlayAt(target) };
+      const { overlay } = tapped;
+      if (!overlay) return;
       event.stopImmediatePropagation();
-      removeOverlay(el, "chạm vào lớp phủ trong suốt");
-    }, { capture: true, passive: false });
+      if (type === "click") {
+        event.preventDefault();
+        dropTapped(overlay);
+      } else if (TAP_END.has(type)) {
+        // Safari không gửi click khi cuộn hoặc khi phần tử không bấm được → vẫn phải gỡ.
+        setTimeout(dropTapped, 500, overlay);
+      }
+    }, { capture: true, passive: type !== "click" });
   }
 
   // ---------------------------------------------------------------- snapshot cho AI
