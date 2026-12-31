@@ -14,29 +14,64 @@ test("parseNetworkRule: rule domain đơn giản + tuỳ chọn → điều ki�
     domain: "cdn.example.com", allow: true,
     condition: {
       domainType: "firstParty", initiatorDomains: ["a.com", "c.com"], excludedInitiatorDomains: ["b.com"],
-      excludedResourceTypes: ["image"],
+      excludedResourceTypes: ["image", "main_frame"],
     },
   });
   assert.deepEqual(F.parseNetworkRule("||x.com^$important,subdocument").condition, { resourceTypes: ["sub_frame"] });
 });
 
-test("parseNetworkRule: bỏ qua rule không hỗ trợ (đường dẫn, regex, $redirect, $csp, chú thích, cosmetic)", async () => {
+test("parseNetworkRule: bỏ qua rule không hỗ trợ (regex, $redirect, $csp, mẫu quá ngắn, chú thích, cosmetic)", async () => {
   const F = await load();
-  for (const line of ["||x.com/ads/banner.js", "/banner[0-9]+/", "||x.com^$redirect=noopjs", "||x.com^$csp=script-src",
+  for (const line of ["/banner[0-9]+/", "/ad", "|https://$script", "/popunder.$popup", "$popup,domain=a.com", "||x.com^$rewrite=abp-resource:blank-js", "||x.com^$redirect=noopjs", "||x.com^$csp=script-src",
     "! comment", "##.ad-box", "example.com##.ad", "||x.com^$domain=bad_domain", "||x.com^$removeparam=utm"]) {
     assert.equal(F.parseNetworkRule(line), null, line);
   }
 });
 
-test("parseNetworkRule: rule có path → urlFilterContains, nhưng bỏ hẳn rule path trên domain dịch vụ dùng chung (google.com/log)", async () => {
+test("parseNetworkRule: mẫu URL (đường dẫn, *, |, IP, $match-case, chỉ có tuỳ chọn + domain)", async () => {
+  const F = await load();
+  const condition = (line) => F.parseNetworkRule(line)?.condition ?? null;
+  assert.deepEqual(condition("||x.com/Ads/banner.js"), { urlFilter: "||x.com/ads/banner.js" });
+  assert.deepEqual(condition("/Ads/Top.js$match-case"), { urlFilter: "/Ads/Top.js", isUrlFilterCaseSensitive: true });
+  assert.deepEqual(condition("*/qc-$1/*.gif|$image"), { urlFilter: "/qc-$1/*.gif|", resourceTypes: ["image"] });
+  assert.deepEqual(condition("||23.109.87.42^$popup"), { urlFilter: "||23.109.87.42^", resourceTypes: ["main_frame"] });
+  assert.deepEqual(condition("$script,third-party,domain=phim.vn"), { domainType: "thirdParty", resourceTypes: ["script"], initiatorDomains: ["phim.vn"] });
+  assert.deepEqual(condition("/adsbox."), { urlFilter: "/adsbox." });
+  assert.deepEqual(condition("/adsbox.$domain=google.*|b.com"), { urlFilter: "/adsbox.", initiatorDomains: ["b.com"] });
+  assert.equal(condition("/adsbox.$domain=google.*"), null);
+  assert.equal(condition("/adsbox.$domain=~google.*|~b.com"), null);
+  assert.equal(F.parseNetworkRule("@@||youtube.com/get_video_info?").allow, true);
+});
+
+test("$badfilter gỡ đúng rule nó nhắm tới; $generichide → danh sách trang không ẩn theo selector chung", async () => {
+  const F = await load();
+  const rules = F.parseNetworkLines(["||a.com^$script", "||b.com^", "||a.com^$script,badfilter"]);
+  assert.deepEqual(rules.map((r) => r.domain), ["b.com"]);
+  const { noGeneric } = F.buildCosmetic(["@@||x.org^$generichide", "@@||laodong.vn^$elemhide", "@@||y.org^$script"]);
+  assert.deepEqual(noGeneric, ["laodong.vn", "x.org"]);
+});
+
+test("parseNetworkRule: rule có path → urlFilter, nhưng bỏ hẳn rule path trên domain dịch vụ dùng chung (google.com/log)", async () => {
   const F = await load();
   assert.deepEqual(F.parseNetworkRule("||ads.example.com/ad/box.js^$script").condition,
-    { resourceTypes: ["script"], urlFilterContains: "ad/box.js" });
-  // EasyPrivacy: ||google.com/log^$domain=~accounts.google.com — chặn mọi URL google.com chứa "log" (search trắng trang).
+    { resourceTypes: ["script"], urlFilter: "||ads.example.com/ad/box.js^" });
   assert.equal(F.parseNetworkRule("||google.com/log^$domain=~accounts.google.com"), null);
   assert.equal(F.parseNetworkRule("||googleapis.com/x/log^"), null);
   assert.equal(F.parseNetworkRule("||gstatic.com/log^"), null);
-  assert.equal(F.parseNetworkRule("||blog.example.com/log^").condition.urlFilterContains, "log");
+  assert.equal(F.parseNetworkRule("||blog.example.com/log^").condition.urlFilter, "||blog.example.com/log^");
+});
+
+// Safari bỏ qua khoá lạ: rule giới hạn đường dẫn mà sai khoá thì chặn cả tên miền (từng chặn cả claude.ai, chatgpt.com).
+test("rule có path không bao giờ thành chặn cả tên miền; condition chỉ dùng khoá Safari hiểu", async () => {
+  const F = await load();
+  const rules = F.groupNetworkRules(["||claude.ai/sentry^", "||chatgpt.com/ces/v1/telemetry/intake^$ping,xmlhttprequest",
+    "||ads.com^$third-party,script", "||x.com^$~image,domain=a.com|~b.com"].map(F.parseNetworkRule));
+  const known = ["domainType", "requestDomains", "resourceTypes", "excludedResourceTypes", "urlFilter", "initiatorDomains", "excludedInitiatorDomains"];
+  for (const r of rules) for (const key of Object.keys(r.condition)) assert.ok(known.includes(key), key);
+  assert.deepEqual(rules.flatMap((r) => r.condition.requestDomains || []), ["ads.com", "x.com"]);
+  assert.deepEqual(rules.map((r) => r.condition.urlFilter).filter(Boolean), ["||claude.ai/sentry^", "||claude.ai/sentry|",
+    "||chatgpt.com/ces/v1/telemetry/intake^", "||chatgpt.com/ces/v1/telemetry/intake|"]);
+  assert.equal(new Set(rules.map((r) => r.id)).size, rules.length);
 });
 
 test("groupNetworkRules: gộp domain cùng điều kiện vào requestDomains, tách khi vượt giới hạn, allow ưu tiên cao hơn", async () => {

@@ -173,6 +173,8 @@ async function localSettings() {
 
 const emptySite = () => ({ hide: [], popupDomains: [], blockDomains: [] });
 const emptyGlobal = () => ({ hide: [], popupDomains: [] });
+// Rule tự ẩn lưu bởi bản ≤ 1.83 không có id → suy từ selector, nếu không thì xoá/chuyển nhầm sang rule khác.
+const withIds = (rules) => ({ ...rules, hide: rules.hide.map((r) => (r.id ? r : { ...r, id: `auto:${r.selector}` })) });
 
 async function readAliases() {
   return (await browser.storage.local.get("aliases")).aliases || {};
@@ -184,8 +186,8 @@ async function readRules(host) {
   const data = await browser.storage.local.get([key, "global"]);
   return {
     key,
-    site: { ...emptySite(), ...(data[key] || {}) },
-    global: { ...emptyGlobal(), ...(data.global || {}) },
+    site: withIds({ ...emptySite(), ...(data[key] || {}) }),
+    global: withIds({ ...emptyGlobal(), ...(data.global || {}) }),
   };
 }
 
@@ -217,7 +219,7 @@ async function getTabState(tabId, url) {
   const aliases = all.aliases || {};
   const key = host ? siteKey(host) : "";
   const root = resolveSite(key, aliases);
-  const site = { ...emptySite(), ...(all["site:" + root] || {}) };
+  const site = withIds({ ...emptySite(), ...(all["site:" + root] || {}) });
   const knownSites = Object.keys(all)
     .filter((k) => k.startsWith("site:") && !aliases[k.slice(5)])
     .filter((k) => ["hide", "popupDomains", "blockDomains"].some((list) => (all[k][list] || []).length))
@@ -238,7 +240,7 @@ async function getTabState(tabId, url) {
     log: state.log,
     scan: state.scan,
     siteRules: site,
-    globalRules: { ...emptyGlobal(), ...(all.global || {}) },
+    globalRules: withIds({ ...emptyGlobal(), ...(all.global || {}) }),
     features: { ...DEFAULT_FEATURES, ...(all.features || {}) },
     // Ruleset tĩnh Safari thực sự đang bật: lệch với công tắc → Safari không nạp được bộ lọc.
     enabledRulesets: await attempt(() => browser.declarativeNetRequest.getEnabledRulesets(), null),
@@ -341,6 +343,8 @@ const FEATURE_RULESETS = { ads: ["ads_custom", "ads"], tracking: ["tracking"] };
 const USER_RULE_PRIORITY = 3;
 // Ngoại lệ "bỏ chặn domain trên trang này" (từ chẩn đoán) thắng mọi rule chặn, kể cả rule của người dùng.
 const EXCEPTION_PRIORITY = 4;
+// "Tạm dừng trên trang này" thắng tất cả.
+const PAUSE_PRIORITY = 5;
 // Widget mạng xã hội được cho phép theo trang (lấy từ tools/lists/social.json).
 const WIDGET_DOMAINS = {
   facebook: ["facebook.com", "facebook.net"],
@@ -353,6 +357,9 @@ async function readFeatures() {
   const { features } = await browser.storage.local.get("features");
   return { ...DEFAULT_FEATURES, ...(features || {}) };
 }
+
+/** Tính năng thực sự chạy trên trang: trang đang tạm dừng thì không có gì chạy. */
+const activeFeatures = (features, site) => (site.paused ? { ads: false, tracking: false, youtube: false } : features);
 
 async function setFeature(name, on) {
   if (!(name in DEFAULT_FEATURES)) throw new Error(`Tính năng không hợp lệ: ${name}`);
@@ -416,6 +423,8 @@ async function buildDynamicRules() {
     popupDomains.push(...(site.popupDomains || []));
     const initiators = [siteDomain, ...Object.keys(aliases).filter((k) => aliases[k] === siteDomain)].map(ruleDomain).filter(Boolean);
     if (!initiators.length) continue;
+    // allowAllRequests (không phải allow): bỏ chặn cả request trong iframe của trang.
+    if (site.paused) add({ type: "allowAllRequests" }, { requestDomains: initiators, resourceTypes: ["main_frame"] }, PAUSE_PRIORITY);
     // Ngoại lệ áp bất kể công tắc: chỉ nới lỏng, không chặn thêm.
     for (const r of site.allowDomains || []) {
       const domain = ruleDomain(r.domain);
@@ -545,8 +554,10 @@ async function cosmeticFor(host, tokens, initial) {
   const data = await loadFilter("cosmetic");
   const suffixes = hostSuffixes(host);
   const excluded = new Set(suffixes.flatMap((d) => data.exceptions[d] || []));
-  const selectors = initial ? [...data.genericAlways, ...suffixes.flatMap((d) => data.byDomain[d] || [])] : [];
-  for (const token of tokens || []) selectors.push(...(data.genericByToken[token] || []));
+  // Bộ lọc yêu cầu không ẩn theo selector chung trên trang này ($generichide).
+  const generic = !suffixes.some((d) => data.noGeneric.includes(d));
+  const selectors = initial ? [...(generic ? data.genericAlways : []), ...suffixes.flatMap((d) => data.byDomain[d] || [])] : [];
+  if (generic) for (const token of tokens || []) selectors.push(...(data.genericByToken[token] || []));
   return [...new Set(selectors)].filter((s) => !excluded.has(s));
 }
 
@@ -568,7 +579,8 @@ async function trackerCategory(domain) {
 async function privacyReport(tabId, url) {
   const domains = await askPage(tabId, { type: "thirdParties" });
   const host = hostOf(url);
-  const [features, rules] = await Promise.all([readFeatures(), readRules(host)]);
+  const [stored, rules] = await Promise.all([readFeatures(), readRules(host)]);
+  const features = activeFeatures(stored, rules.site);
   const userBlocked = new Set(rules.site.blockDomains.map((r) => r.domain));
   const items = [];
   for (const d of domains || []) {
@@ -604,10 +616,21 @@ async function scanTrackers(tabId, url) {
 const RULESET_LABEL = { ads: "bộ lọc quảng cáo (EasyList/ABPVN)", ads_custom: "danh sách quảng cáo có sẵn", tracking: "bộ lọc theo dõi (EasyPrivacy)" };
 let blockIndex = null;
 
-/** domain → các ruleset tĩnh chặn nó (chỉ rule chặn; dựng một lần từ file ruleset trong extension). */
+/** urlFilter của DNR → RegExp (`||` đầu tên miền, `|` đầu/cuối URL, `*`, `^` ký tự ngăn cách). */
+function urlFilterRegex(filter) {
+  const [, start, body, end] = /^(\|{0,2})(.*?)(\|?)$/.exec(filter);
+  const source = body.replace(/[.+?${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\^/g, "(?:[^a-zA-Z0-9_.%-]|$)");
+  return new RegExp((start === "||" ? "^[^:]+://(?:[^:/]+\\.)?" : start ? "^" : "") + source + (end ? "$" : ""), "i");
+}
+
+/**
+ * Rule chặn trong các ruleset tĩnh (dựng một lần từ file trong extension): `domains` = domain → các ruleset chặn nó,
+ * `patterns` = rule theo mẫu URL. shortcut: rule không có mẫu URL (mọi script của vài trang) không tra được.
+ */
 async function rulesetBlockIndex() {
   if (blockIndex) return blockIndex;
   const index = new Map();
+  const patterns = [];
   const note = (domain, ruleset) => index.set(domain, [...new Set([...(index.get(domain) || []), ruleset])]);
   const files = { ads: "filters/ads_network.json", tracking: "filters/tracking_network.json", ads_custom: "rules/ad_domains.json" };
   for (const [ruleset, path] of Object.entries(files)) {
@@ -615,17 +638,29 @@ async function rulesetBlockIndex() {
     for (const rule of rules) {
       if (rule.action.type !== "block") continue;
       for (const d of rule.condition.requestDomains || []) note(d, ruleset);
-      const host = /^\|\|([a-z0-9.-]+)/.exec(rule.condition.urlFilter || "");
+      const { urlFilter, initiatorDomains, excludedInitiatorDomains } = rule.condition;
+      const host = /^\|\|([a-z0-9.-]+)\^?$/.exec(urlFilter || "");
       if (host) note(host[1], ruleset);
+      else if (urlFilter) patterns.push({ regex: urlFilterRegex(urlFilter), ruleset, initiatorDomains, excludedInitiatorDomains });
     }
   }
-  blockIndex = index;
-  return index;
+  blockIndex = { domains: index, patterns };
+  return blockIndex;
+}
+
+/** Các ruleset chặn `domain` (hoặc một trong các `paths` của nó) trên trang `pageHost`. */
+function blockingRulesets({ domains, patterns }, pageHost, domain, paths) {
+  const page = hostSuffixes(pageHost);
+  const urls = paths.map((path) => `https://${domain}${path}`);
+  const byPattern = patterns.filter((p) => (!p.initiatorDomains || p.initiatorDomains.some((d) => page.includes(d)))
+    && !(p.excludedInitiatorDomains || []).some((d) => page.includes(d))
+    && urls.some((url) => p.regex.test(url)));
+  return [...new Set([...hostSuffixes(domain).flatMap((d) => domains.get(d) || []), ...byPattern.map((p) => p.ruleset)])];
 }
 
 /**
  * Dựng ứng viên gây lỗi từ dấu hiệu trang (thuần — test được).
- * ctx: { lookup(domain) → [ruleset], site, global, log, features }.
+ * ctx: { lookup(domain, paths) → [ruleset], site, global, log, features }.
  * Mỗi ứng viên: { id, kind, …, sources, fixes } với fixes là các cách sửa hợp lệ cho ứng viên đó.
  */
 function buildCandidates(diag, ctx) {
@@ -649,7 +684,7 @@ function buildCandidates(diag, ctx) {
 
   for (const [domain, e] of byDomain) {
     if (allowed.has(domain)) continue;
-    const sources = ctx.lookup(domain).map((ruleset) => ({ type: "ruleset", ruleset, label: RULESET_LABEL[ruleset] || ruleset }));
+    const sources = ctx.lookup(domain, e.samples).map((ruleset) => ({ type: "ruleset", ruleset, label: RULESET_LABEL[ruleset] || ruleset }));
     const fixes = [];
     for (const r of ctx.site.blockDomains || []) {
       if (!matches(domain, r.domain)) continue;
@@ -690,9 +725,10 @@ function buildCandidates(diag, ctx) {
 async function collectDiagnosis(tabId, url) {
   const diag = await askPage(tabId, { type: "diagnostics" });
   const host = hostOf(url);
-  const [index, rules, tab, features] = await Promise.all([rulesetBlockIndex(), readRules(host), readTab(tabId), readFeatures()]);
+  const [index, rules, tab, stored] = await Promise.all([rulesetBlockIndex(), readRules(host), readTab(tabId), readFeatures()]);
+  const features = activeFeatures(stored, rules.site);
   const enabled = new Set(Object.entries(FEATURE_RULESETS).filter(([name]) => features[name]).flatMap(([, ids]) => ids));
-  const lookup = (domain) => [...new Set(hostSuffixes(domain).flatMap((d) => index.get(d) || []))].filter((r) => enabled.has(r));
+  const lookup = (domain, paths) => blockingRulesets(index, host, domain, paths).filter((r) => enabled.has(r));
   const candidates = buildCandidates(diag, { lookup, site: rules.site, global: rules.global, log: tab.log, features });
   return { diag, candidates, features };
 }
@@ -731,19 +767,25 @@ browser.runtime.onStartup?.addListener(() => { applyFeatures().catch(() => {}); 
 const asStrings = (value, max) => (Array.isArray(value) ? value : [])
   .filter((s) => typeof s === "string" && !selectorProblem(s)).slice(0, max);
 
-/** Lưu rule (từ quét AI hoặc tự chọn) vào site + rule chặn domain vào declarativeNetRequest. */
+/** Lưu rule (từ quét AI, tự chọn hoặc tự ẩn) vào site + rule chặn domain vào declarativeNetRequest. */
 async function saveRules(host, rules) {
   const state = await readRules(host);
-  const { site, global } = state;
+  addRules(state, host, rules);
+  await writeRules(state);
+  await rebuildDynamicRules();
+}
 
+/** Kiểm tra + thêm rule vào { site, global } (chưa ghi storage). */
+function addRules({ site, global }, host, rules) {
   for (const rule of rules) {
     const base = {
       id: crypto.randomUUID(),
       reason: String(rule.reason || "").slice(0, 120),
-      source: rule.source === "manual" ? "manual" : "ai",
+      source: ["manual", "auto"].includes(rule.source) ? rule.source : "ai",
       createdAt: Date.now(),
     };
     if (rule.type === "hide") {
+      if (base.source === "auto" && (site.unhide || []).some((r) => r.selector === rule.selector)) continue;
       if (typeof rule.selector !== "string" || selectorProblem(rule.selector)) continue;
       const existing = [...site.hide, ...global.hide].find((r) => r.selector === rule.selector);
       if (existing) {
@@ -773,9 +815,24 @@ async function saveRules(host, rules) {
     if (rule.type === "block_domain") entry.feature = rule.feature === "tracking" ? "tracking" : "ads";
     list.push(entry);
   }
+}
 
+/** Bỏ một rule tự ẩn thì phải kèm ngoại lệ "bỏ ẩn", nếu không lần quét sau lại tự ẩn đúng khối đó. */
+function keepUnhidden(site, selectors) {
+  const known = new Set((site.unhide || []).map((r) => r.selector));
+  const added = [...new Set(selectors)].filter((s) => typeof s === "string" && s.trim() && !known.has(s))
+    .map((selector) => ({ id: crypto.randomUUID(), reason: "Hoàn tác tự ẩn", createdAt: Date.now(), selector }));
+  if (added.length) site.unhide = [...(site.unhide || []), ...added];
+}
+const autoSelectors = (rules) => rules.filter((r) => r.source === "auto").map((r) => r.selector);
+
+/** Nút "Hoàn tác" trên trang: xoá các rule tự ẩn vừa lưu và không tự ẩn lại chúng. */
+async function undoAutoHide(host, selectors) {
+  const state = await readRules(host);
+  const undone = new Set(Array.isArray(selectors) ? selectors : []);
+  state.site.hide = state.site.hide.filter((r) => r.source !== "auto" || !undone.has(r.selector));
+  keepUnhidden(state.site, [...undone]);
   await writeRules(state);
-  await rebuildDynamicRules();
 }
 
 /** Rule mọi trang không mang đường dẫn :nth-of-type hay selector dự phòng chỉ đúng ở trang gốc. */
@@ -867,6 +924,89 @@ async function setUnlockScroll(host, on) {
   await writeRules(state);
 }
 
+/** Tạm dừng/bật lại toàn bộ extension trên trang (lưu ở site gốc, áp cả tên miền dùng chung). */
+async function setPaused(host, on) {
+  if (!host) throw new Error("Không xác định được trang.");
+  const state = await readRules(host);
+  if (on) state.site.paused = true;
+  else delete state.site.paused;
+  await writeRules(state);
+  await rebuildDynamicRules();
+}
+
+// ---------------------------------------------------------------- sao lưu rule
+
+const BACKUP_FORMAT = 1;
+const SITE_FLAGS = ["unlockScroll", "allowPopups", "keepOverlays", "paused"];
+
+/** Chỉ rule + ngoại lệ + dùng chung tên miền; không có API key (Keychain) hay trạng thái tab. */
+async function exportRules() {
+  const all = await browser.storage.local.get(null);
+  const keep = Object.entries(all).filter(([k]) => k === "global" || k === "aliases" || k.startsWith("site:"));
+  return { app: "AdsBlocker", format: BACKUP_FORMAT, exportedAt: new Date().toISOString(), data: Object.fromEntries(keep) };
+}
+
+const objects = (value) => (Array.isArray(value) ? value : []).filter((r) => r && typeof r === "object");
+
+/** Gộp file sao lưu vào rule đang có (không xoá gì). File do người dùng đưa vào → mọi rule qua cùng bộ lọc với rule mới. */
+async function importRules(backup) {
+  if (!backup || backup.app !== "AdsBlocker" || backup.format !== BACKUP_FORMAT || !backup.data || typeof backup.data !== "object") {
+    throw new Error("Không phải file sao lưu của AdsBlocker.");
+  }
+  const { data } = backup;
+  const existing = await browser.storage.local.get(null);
+  const validSite = (key) => ruleDomain(key) === key && siteKey(key) === key;
+
+  let aliases = existing.aliases || {};
+  for (const [from, to] of Object.entries(data.aliases || {})) {
+    // Liên kết đang có, hoặc tên miền đang có rule riêng, thắng liên kết trong file.
+    if (!validSite(from) || !validSite(to) || aliases[from] || existing[`site:${from}`] || resolveSite(to, aliases) === from) continue;
+    aliases = linkAliases(aliases, from, to);
+  }
+  await browser.storage.local.set({ aliases });
+
+  let added = 0;
+  const count = ({ site, global }) => [site.hide, site.blockDomains, site.popupDomains, global.hide, global.popupDomains]
+    .reduce((n, list) => n + list.length, 0);
+  const typed = (source) => [
+    ...objects(source.hide).map((r) => ({ ...r, type: "hide" })),
+    ...objects(source.blockDomains).map((r) => ({ ...r, type: "block_domain" })),
+    ...objects(source.popupDomains).map((r) => ({ ...r, type: "block_popup_domain" })),
+  ];
+  const merge = async (host, rules, source) => {
+    const state = await readRules(host);
+    const before = count(state);
+    addRules(state, host, rules);
+    if (source) mergeExceptions(state.site, source);
+    added += count(state) - before;
+    await browser.storage.local.set(source ? { [state.key]: state.site, global: state.global } : { global: state.global });
+  };
+
+  const global = data.global && typeof data.global === "object" ? data.global : {};
+  await merge("", typed({ hide: global.hide, popupDomains: global.popupDomains })
+    .filter((r) => r.type !== "hide" || !globalScopeProblem(r.selector)).map((r) => ({ ...r, scope: "global" })), null);
+  for (const [key, source] of Object.entries(data)) {
+    if (!key.startsWith("site:") || !source || typeof source !== "object" || !validSite(key.slice(5))) continue;
+    await merge(key.slice(5), typed(source).map((r) => ({ ...r, scope: "site" })), source);
+  }
+  await rebuildDynamicRules();
+  return added;
+}
+
+function mergeExceptions(site, source) {
+  const text = (s) => (typeof s === "string" && s.trim() ? s : null);
+  for (const [list, field, clean] of [["allowDomains", "domain", normalizeDomain], ["unhide", "selector", text]]) {
+    for (const r of objects(source[list])) {
+      const value = clean(r[field]);
+      if (!value || (site[list] || []).some((x) => x[field] === value)) continue;
+      site[list] = [...(site[list] || []), { id: crypto.randomUUID(), reason: String(r.reason || "").slice(0, 120), createdAt: Date.now(), [field]: value }];
+    }
+  }
+  const widgets = (Array.isArray(source.allowWidgets) ? source.allowWidgets : []).filter((p) => Object.hasOwn(WIDGET_DOMAINS, p));
+  if (widgets.length) site.allowWidgets = [...new Set([...(site.allowWidgets || []), ...widgets])].sort();
+  for (const flag of SITE_FLAGS) if (source[flag] === true) site[flag] = true;
+}
+
 /** "Chặn luôn" từ nhật ký chặn của tab: domain tab mới/tab-under → chặn tab mới + chuyển hướng tới nó ở mọi trang. */
 async function blockPopupDomain(host, rawDomain) {
   const domain = normalizeDomain(rawDomain);
@@ -915,6 +1055,7 @@ async function deleteAllRules(host, scope) {
   let removed;
   if (scope === "site") {
     removed = state.site.hide.length + state.site.blockDomains.length + state.site.popupDomains.length;
+    keepUnhidden(state.site, autoSelectors(state.site.hide));
     Object.assign(state.site, { hide: [], blockDomains: [], popupDomains: [] });
   } else if (scope === "global") {
     removed = state.global.hide.length + state.global.popupDomains.length;
@@ -932,7 +1073,7 @@ async function deleteRule(host, ruleId) {
   const { site, global } = state;
   for (const list of [site.hide, site.popupDomains, site.blockDomains, global.hide, global.popupDomains]) {
     const index = list.findIndex((r) => r.id === ruleId);
-    if (index >= 0) list.splice(index, 1);
+    if (index >= 0) keepUnhidden(site, autoSelectors(list.splice(index, 1)));
   }
   await writeRules(state);
   await rebuildDynamicRules();
@@ -987,6 +1128,19 @@ async function handle(message, sender) {
       if (!host) throw new Error("Không xác định được trang.");
       return saveRules(host, Array.isArray(message.rules) ? message.rules : []);
     }
+    // Theo URL trang gửi, như "cosmetic".
+    case "autoHide": {
+      const host = hostOf(message.url || "");
+      if (!host) return null;
+      return saveRules(host, objects(message.rules).map(({ selector, reason }) => ({ type: "hide", selector, reason, source: "auto" })));
+    }
+    case "undoAutoHide": {
+      const host = hostOf(message.url || "");
+      return host ? undoAutoHide(host, message.selectors) : null;
+    }
+    case "setPaused": return setPaused(hostOf(message.url || ""), message.on === true);
+    case "exportRules": return exportRules();
+    case "importRules": return importRules(message.backup);
     case "capture": return sender.tab ? captureScreenshot(sender.tab.windowId) : null;
     case "pickAI": {
       await assertCanSendToAI(hostOf((sender.tab && sender.tab.url) || ""));

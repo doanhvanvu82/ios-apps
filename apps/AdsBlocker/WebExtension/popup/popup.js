@@ -109,6 +109,7 @@ async function refresh() {
   const tab = await currentTab();
   state = await call("getTabState", { tabId, url: tab.url });
   render();
+  if ($("backup-box").open) await loadBackup();
 }
 
 // ---------------------------------------------------------------- render
@@ -117,15 +118,19 @@ function ruleText(rule) {
   return rule.type === "hide" || rule.selector ? rule.selector : rule.domain;
 }
 
+const ADS_OFF = "Đang tắt Chặn quảng cáo.";
+const PAUSED = "Đang tạm dừng trên trang này.";
+const adsOffReason = () => (state.siteRules.paused ? PAUSED : state.features.ads ? "" : ADS_OFF);
+
 function render() {
   if (!state) return;
   const { host, stats, log, scan, siteRules, globalRules, sharing, settings, sensitive } = state;
 
   $("host").textContent = host || "Không phải trang web";
-  $("pick").disabled = !host || !state.features.ads;
-  const adsOff = "Đang tắt Chặn quảng cáo.";
-  if (host && !state.features.ads) setStatus("pick-status", "", adsOff);
-  else if ($("pick-status").textContent === adsOff) setStatus("pick-status", "", "");
+  const adsOff = adsOffReason();
+  $("pick").disabled = !host || !!adsOff;
+  if (host && adsOff) setStatus("pick-status", "", adsOff);
+  else if ([ADS_OFF, PAUSED].includes($("pick-status").textContent)) setStatus("pick-status", "", "");
   if (!host) setStatus("pick-status", "", "Chỉ dùng được trên trang web.");
   $("popups").textContent = stats.popups;
   $("overlays").textContent = stats.overlays;
@@ -137,9 +142,17 @@ function render() {
     blockLogButton(host, entry))
     : el("li", { textContent: "Chưa chặn gì trên tab này." })));
 
+  if (!$("pause").dataset.running) {
+    $("pause").disabled = !host;
+    $("pause").textContent = siteRules.paused ? "Bật lại trên trang này" : "Tạm dừng trên trang này";
+  }
+  $("pause-status").textContent = siteRules.paused
+    ? "Đang tạm dừng: không chặn, không ẩn gì trên trang này (các trang khác vẫn chặn)."
+    : "";
+
   const unlocked = !!siteRules.unlockScroll;
   if (!$("unlock-scroll").dataset.running) {
-    $("unlock-scroll").disabled = !host || !state.features.ads;
+    $("unlock-scroll").disabled = !host || !!adsOff;
     $("unlock-scroll").textContent = unlocked ? "Tắt mở khoá cuộn trang này" : "Mở khoá cuộn trang này";
   }
   $("unlock-status").textContent = unlocked
@@ -174,6 +187,14 @@ function blockLogButton(host, entry) {
   }));
 }
 
+action($("pause"), { busy: "Đang lưu…" }, async () => {
+  const on = !state.siteRules.paused;
+  const tab = await currentTab();
+  await call("setPaused", { url: tab.url, on });
+  await refresh();
+  return `Đã ${on ? "tạm dừng" : "bật lại"} trên trang này. Tải lại trang để áp dụng.`;
+});
+
 action($("unlock-scroll"), { busy: "Đang lưu…" }, async () => {
   const on = !state.siteRules.unlockScroll;
   const tab = await currentTab();
@@ -184,7 +205,7 @@ action($("unlock-scroll"), { busy: "Đang lưu…" }, async () => {
 
 /** Lý do chưa dùng được AI; `needsAds`: thao tác về quảng cáo (quét theo dõi thì không cần bật Chặn quảng cáo). */
 function aiBlocker(host, settings, sensitive, { needsAds = true } = {}) {
-  if (needsAds && !state.features.ads) return "Đang tắt Chặn quảng cáo.";
+  if (needsAds && adsOffReason()) return adsOffReason();
   if (!host) return "Chỉ quét được trang web.";
   if (sensitive) return "Trang nhạy cảm — không gửi lên AI.";
   if (settings.nativeError) return settings.nativeError;
@@ -209,7 +230,7 @@ function renderScan(host, scan, settings, sensitive) {
   } else if (scanFlash) setStatus("scan-status", scanFlash.kind, scanFlash.text);
   else if (scan && scan.status === "error") setStatus("scan-status", "err", `Quét lỗi: ${scan.error}`);
   else setStatus("scan-status", "", "");
-  if (blocker && host && !sensitive) $("settings").open = true;
+  if (blocker && host && !sensitive && !adsOffReason()) $("settings").open = true;
 
   clearTimeout(pollTimer);
   if (running) pollTimer = setTimeout(() => refresh().catch((e) => toast("err", e.message)), POLL_MS);
@@ -803,6 +824,71 @@ action($("share-unlink"), { busy: "Đang bỏ dùng chung…", status: "share-st
   await call("unlinkSite", { host: state.host });
   await refresh();
   return `Đã bỏ dùng chung với ${linkedTo}. Rule đã gộp vẫn ở ${linkedTo}.`;
+});
+
+// ---------------------------------------------------------------- sao lưu rule
+
+// Tải sẵn khi mở mục: Safari chỉ cho chia sẻ/sao chép ngay trong cú chạm, không chờ background trả lời.
+let backupJson = "";
+async function loadBackup() {
+  backupJson = JSON.stringify(await call("exportRules"), null, 2);
+  $("backup-save").disabled = false;
+  $("backup-copy").disabled = false;
+}
+
+$("backup-box").addEventListener("toggle", () => {
+  if ($("backup-box").open) loadBackup().catch((error) => setStatus("backup-status", "err", error.message));
+});
+
+$("backup-save").addEventListener("click", async () => {
+  const file = new File([backupJson], `AdsBlocker-rule-${new Date().toISOString().slice(0, 10)}.json`, { type: "application/json" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] });
+    } else {
+      const url = URL.createObjectURL(file);
+      el("a", { href: url, download: file.name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    setStatus("backup-status", "ok", `Đã xuất ${file.name}.`);
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    setStatus("backup-status", "err", `Không lưu được ra file (${error.message}). Dùng Sao chép rồi dán vào Ghi chú.`);
+  }
+});
+
+$("backup-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(backupJson);
+    setStatus("backup-status", "ok", "Đã sao chép. Dán vào Ghi chú hoặc Tệp để giữ lại.");
+  } catch (error) {
+    setStatus("backup-status", "err", `Không sao chép được: ${error.message}`);
+  }
+});
+
+$("backup-file").addEventListener("change", async (event) => {
+  const [file] = event.target.files;
+  if (!file) return;
+  try {
+    $("backup-text").value = await file.text();
+    setStatus("import-status", "", `Đã đọc ${file.name} — bấm Nhập.`);
+  } catch (error) {
+    setStatus("import-status", "err", `Không đọc được file: ${error.message}`);
+  }
+});
+
+action($("backup-import"), { busy: "Đang nhập…", status: "import-status" }, async () => {
+  let backup;
+  try {
+    backup = JSON.parse($("backup-text").value);
+  } catch {
+    throw new Error("Nội dung không phải JSON — chọn file hoặc dán đủ bản sao lưu.");
+  }
+  const added = await call("importRules", { backup });
+  $("backup-text").value = "";
+  $("backup-file").value = "";
+  await refresh();
+  return `Đã nhập, thêm ${added} rule mới. Tải lại trang để áp dụng.`;
 });
 
 // Nạp lại toàn bộ extension (background + phần native ở lần gọi sau). Popup sẽ đóng theo.

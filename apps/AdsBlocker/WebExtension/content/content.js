@@ -11,6 +11,8 @@
 
   const IS_TOP = window === window.top;
   const HOST = location.hostname;
+  // Trang ngoài cùng: iframe theo trạng thái "Tạm dừng" của trang chứa nó.
+  const TOP_HOST = IS_TOP ? HOST : hostOf([...(location.ancestorOrigins || [])].pop() || location.href);
   const OWN_ATTR = "data-adsblocker";
   const HIDDEN_ATTR = "data-adsblocker-hidden";
   const BACKDROP_ATTR = "data-adsblocker-backdrop";
@@ -42,6 +44,7 @@
 
   // Khoá storage chứa rule của trang (site gốc nếu tên miền này dùng chung rule với tên miền khác).
   let siteStorageKey = "site:" + siteKey(HOST);
+  let pauseStorageKey = "site:" + siteKey(TOP_HOST);
   let siteRules = { hide: [], popupDomains: [], blockDomains: [] };
   // Rule áp cho mọi trang.
   let globalRules = { hide: [], popupDomains: [] };
@@ -56,18 +59,23 @@
   let marksEl = null;
   // id → {el, selector} của lần snapshot gần nhất.
   let candidateInfo = new Map();
-  // Tự ẩn ứng viên điểm cao (score ≥ AUTO_HIDE_MIN): selector → {el, score, hints, time}
+  // Tự ẩn ứng viên điểm cao (score ≥ AUTO_HIDE_MIN): selector → phần tử
   const AUTO_HIDE_MIN = 4;
+  const AUTO_HIDE_INTERVAL_MS = 30000;
   const autoHidden = new Map();
+  let autoHideTimer = 0;
   let autoHideBadge = null;
 
   // ---------------------------------------------------------------- cấu hình
 
-  async   function loadConfig() {
+  async function loadConfig() {
     const { aliases, features: stored } = await browser.storage.local.get(["aliases", "features"]);
-    features = { ads: true, tracking: true, youtube: true, ...(stored || {}) };
     siteStorageKey = "site:" + resolveSite(siteKey(HOST), aliases);
-    const data = await browser.storage.local.get([siteStorageKey, "global"]);
+    pauseStorageKey = "site:" + resolveSite(siteKey(TOP_HOST), aliases);
+    const data = await browser.storage.local.get([siteStorageKey, pauseStorageKey, "global"]);
+    features = data[pauseStorageKey]?.paused
+      ? { ads: false, tracking: false, youtube: false }
+      : { ads: true, tracking: true, youtube: true, ...(stored || {}) };
     siteRules = { hide: [], popupDomains: [], blockDomains: [], ...(data[siteStorageKey] || {}) };
     globalRules = { hide: [], popupDomains: [], ...(data.global || {}) };
     // Rule auto lưu ở bản cũ có thể đã trúng khối kết quả trên domain dịch vụ (Google search #gsr):
@@ -115,7 +123,8 @@
     }
     // Mỗi selector một khối: một selector hỏng không làm hỏng cả stylesheet.
     styleEl.textContent = selectors.map((s) => `${s} { display: none !important; }`).join("\n");
-    if (!styleEl.isConnected) (document.head || document.documentElement).appendChild(styleEl);
+    // Lúc document_start có thể chưa có <html>: MutationObserver bên dưới gắn lại khi trang có phần tử đầu tiên.
+    if (!styleEl.isConnected) (document.head || document.documentElement)?.appendChild(styleEl);
     applyStructural();
     unlockScroll();
   }
@@ -274,7 +283,7 @@
   }
 
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(changes[siteStorageKey] || changes.global || changes.aliases || changes.features)) return;
+    if (area !== "local" || !(changes[siteStorageKey] || changes[pauseStorageKey] || changes.global || changes.aliases || changes.features)) return;
     loadConfig();
   });
 
@@ -399,6 +408,7 @@
 
   /** Quét trang, tự ẩn ứng viên score ≥ AUTO_HIDE_MIN (heuristic: banner IAB, iframe 3rd-party, ad keyword, z-index cao...).
    * Chạy định kỳ (30s) để bắt quảng cáo nạp muộn/lazy. Rule auto lưu vào storage (source="auto") → popup quản lý được.
+   * Chỉ ở trang ngoài cùng: rule/ngoại lệ của iframe không hiện trong popup nên ẩn nhầm sẽ không gỡ được.
    * Không chạy trên domain dịch vụ dùng chung (google.com, youtube.com, bing.com...): heuristic hay trúng
    * khối kết quả (đã ẩn nhầm #gsr của Google search). */
   const AUTO_HIDE_SKIP_DOMAINS = ["google.com", "googleusercontent.com", "googleapis.com", "gstatic.com",
@@ -406,14 +416,18 @@
     "facebook.com", "apple.com", "icloud.com", "microsoft.com", "github.com", "cloudflare.com"];
   const isSkipAutoDomain = () => AUTO_HIDE_SKIP_DOMAINS.some((d) => HOST === d || HOST.endsWith("." + d));
   function autoHideHighScore() {
+    if (!IS_TOP || isSkipAutoDomain()) return;
+    clearTimeout(autoHideTimer);
+    autoHideTimer = setTimeout(autoHideHighScore, AUTO_HIDE_INTERVAL_MS);
     if (!features.ads) return;
-    if (isSkipAutoDomain()) return;
     const found = collectCandidates();
-    let hidden = 0;
+    const unhidden = new Set((siteRules.unhide || []).map((r) => r.selector));
+    const before = autoHidden.size;
+    const rules = [];
     for (const { el, score, hints, rect } of found) {
       if (score < AUTO_HIDE_MIN) continue;
       const sel = stableSelector(el);
-      if (autoHidden.has(sel) || listSelectors.has(sel) ||
+      if (autoHidden.has(sel) || unhidden.has(sel) || listSelectors.has(sel) ||
           allHideRules().some((r) => r.selector === sel || (Array.isArray(r.fallback) && r.fallback.includes(sel)))) continue;
       // Tránh ẩn khối nội dung chính: bỏ qua nếu chiếm > 70% viewport hoặc là body/main/article.
       if (rect.width * rect.height > vw * vh * 0.7) continue;
@@ -426,38 +440,24 @@
       if (structuralUnsafe(el)) continue;
       // Áp dụng: ẩn bằng attribute + selector vào stylesheet.
       el.setAttribute(HIDDEN_ATTR, "auto");
-      autoHidden.set(sel, { el, score, hints, time: Date.now() });
-      hidden++;
-      // Lưu rule auto vào storage (site scope) để persist và popup quản lý.
-      saveAutoHideRule(sel, hints);
+      autoHidden.set(sel, el);
+      // Đường dẫn theo vị trí dễ trúng nhầm khối khác ở trang khác cùng site → chỉ ẩn lần này, không lưu.
+      if (!sel.includes(":nth-of-type")) rules.push({ selector: sel, reason: hints.slice(0, 3).join(", ") });
     }
-    if (hidden) {
-      applyStyle(); // cập nhật stylesheet
-      showAutoHideBadge(hidden);
-    }
-    // Lặp lại sau 30s để bắt quảng cáo nạp muộn.
-    setTimeout(autoHideHighScore, 30000);
+    if (autoHidden.size === before) return;
+    applyStyle();
+    showAutoHideBadge(autoHidden.size);
+    // Gửi một lượt: nhiều lượt đọc-sửa-ghi storage song song sẽ đè mất rule của nhau.
+    if (rules.length) tellBackground({ type: "autoHide", url: location.href, rules });
   }
 
-  /** Lưu rule auto-hide vào storage (site scope, source="auto") và cập nhật local để áp ngay. */
-  function saveAutoHideRule(selector, hints) {
-    const rule = {
-      type: "hide",
-      selector,
-      source: "auto",
-      hints: hints.slice(0, 3),
-      time: Date.now(),
-    };
-    browser.storage.local.get(siteStorageKey).then((data) => {
-      const site = data[siteStorageKey] || { hide: [], popupDomains: [], blockDomains: [] };
-      if (!site.hide.some((r) => r.selector === selector && r.source === "auto")) {
-        site.hide.push(rule);
-        browser.storage.local.set({ [siteStorageKey]: site });
-        // Cập nhật local siteRules để applyStyle() dùng ngay (loadConfig() sẽ chạy sau từ listener).
-        siteRules.hide.push(rule);
-        applyStyle();
-      }
-    });
+  /** Gửi tin không cần kết quả. Safari có thể ném lỗi ngay lúc gọi khi extension đang nạp lại. */
+  async function tellBackground(message) {
+    try {
+      await browser.runtime.sendMessage(message);
+    } catch {
+      // Không lưu được: chỉ có hiệu lực tới khi tải lại trang.
+    }
   }
 
   /** Badge góc trên phải: "Đã tự ẩn N khối" + nút hoàn tác. */
@@ -475,12 +475,16 @@
     setTimeout(() => { if (autoHideBadge) autoHideBadge.style.opacity = "0.6"; }, 8000);
   }
 
-  /** Hoàn tác tất cả khối tự ẩn. */
+  /** Hoàn tác tất cả khối tự ẩn: hiện lại ngay, xoá rule đã lưu và ghi ngoại lệ để không tự ẩn lại. */
   function undoAllAutoHidden() {
-    for (const { el } of autoHidden.values()) el.removeAttribute(HIDDEN_ATTR);
+    const selectors = [...autoHidden.keys()];
+    for (const el of autoHidden.values()) el.removeAttribute(HIDDEN_ATTR);
     autoHidden.clear();
+    siteRules.hide = siteRules.hide.filter((r) => r.source !== "auto" || !selectors.includes(r.selector));
+    siteRules.unhide = [...(siteRules.unhide || []), ...selectors.map((selector) => ({ selector }))];
     applyStyle();
     if (autoHideBadge) { autoHideBadge.remove(); autoHideBadge = null; }
+    tellBackground({ type: "undoAutoHide", url: location.href, selectors });
   }
 
   // ---------------------------------------------------------------- log chặn
@@ -964,7 +968,7 @@
 
   // Dùng chung cho content/picker.js (cùng isolated world, nạp sau file này).
   globalThis.AdsBlockerContent = {
-    OWN_ATTR, HOST, IS_TOP, hostOf, stableSelector, structuralPath, strippedHtml, resourceDomains, measureFor, isScrollLocked,
+    OWN_ATTR, HOST, TOP_HOST, IS_TOP, hostOf, stableSelector, structuralPath, strippedHtml, resourceDomains, measureFor, isScrollLocked,
     isBackdrop,
   };
 
@@ -974,7 +978,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     applyConfig();
     sweepOverlays();
-    if (cosmeticStarted) queueTokens(collectTokens(document.documentElement));
+    if (cosmeticStarted) {
+      queueTokens(collectTokens(document.documentElement));
+      // Cấu hình đọc xong trước khi phân tích xong HTML → startCosmetic chưa quét được.
+      autoHideHighScore();
+    }
   });
   window.addEventListener("load", () => {
     sweepOverlays();

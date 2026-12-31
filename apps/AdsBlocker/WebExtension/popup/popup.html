@@ -32,6 +32,8 @@
     <label class="toggle"><input type="checkbox" id="feature-youtube" disabled>
       <span><b>Chặn quảng cáo YouTube</b><small>Bỏ quảng cáo video (trước/giữa video), tự tua nếu lọt, ẩn quảng cáo trong feed — chỉ trong Safari</small></span></label>
     <p id="feature-status" class="status"></p>
+    <button id="pause" disabled>Tạm dừng trên trang này</button>
+    <p id="pause-status" class="note"></p>
   </section>
 
   <section class="stats">
@@ -133,6 +135,25 @@
       <button id="share-unlink">Bỏ dùng chung</button>
     </div>
     <p id="share-status" class="status"></p>
+  </details>
+
+  <details id="backup-box">
+    <summary>Sao lưu rule</summary>
+    <p class="note">Rule chỉ nằm trong Safari, gỡ app là mất. Bản sao lưu gồm rule, ngoại lệ và tên các trang có rule; không có API key.</p>
+    <div class="row">
+      <button id="backup-save" class="primary" disabled>Lưu ra file</button>
+      <button id="backup-copy" disabled>Sao chép</button>
+    </div>
+    <p id="backup-status" class="status"></p>
+    <h3>Nhập lại</h3>
+    <label>Chọn file sao lưu
+      <input type="file" id="backup-file" accept=".json,application/json">
+    </label>
+    <label>hoặc dán nội dung đã sao chép
+      <textarea id="backup-text" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    </label>
+    <button id="backup-import">Nhập (gộp vào rule đang có)</button>
+    <p id="import-status" class="status"></p>
   </details>
 
   <details id="settings">

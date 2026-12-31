@@ -15,9 +15,14 @@ const FILTERS = {
     genericAlways: ["a[href*=\"adclick\"]"],
     byDomain: { "truyenqqto.com": [".qq-ads"], "other.com": [".x"] },
     exceptions: { "truyenqqto.com": [".safe-ad"] },
+    noGeneric: ["other.com"],
   },
   tracker_index: { ads: ["doubleclick.net"], analytics: ["google-analytics.com"], session_replay: ["hotjar.com"], fingerprinting: [], social: ["connect.facebook.net"] },
-  ads_network: [{ id: 1, action: { type: "block" }, condition: { requestDomains: ["manga-cdn.io", "adnet.io"] } }],
+  ads_network: [
+    { id: 1, action: { type: "block" }, condition: { requestDomains: ["manga-cdn.io", "adnet.io"] } },
+    { id: 2, action: { type: "block" }, condition: { urlFilter: "/banner-qc/*.js^" } },
+    { id: 3, action: { type: "block" }, condition: { urlFilter: "/x.png", initiatorDomains: ["elsewhere.com"] } },
+  ],
   tracking_network: [{ id: 1, action: { type: "block" }, condition: { requestDomains: ["hotjar.com"] } }],
   ad_domains: [{ id: 1, action: { type: "block" }, condition: { urlFilter: "||popads.net^" } }],
 };
@@ -285,6 +290,19 @@ test("cosmetic: lần đầu có selector theo tên miền (cả tên miền cha
   const first = await bg.send({ type: "cosmetic", url: "https://m.truyenqqto.com/x", tokens: [".ad-box", ".safe-ad", ".nothing"], initial: true });
   assert.deepEqual(first, ["a[href*=\"adclick\"]", ".qq-ads", ".ad-box"]);
   assert.deepEqual(await bg.send({ type: "cosmetic", url: "https://m.truyenqqto.com/x", tokens: ["#top-ad"] }), ["#top-ad"]);
+  // Trang có $generichide: chỉ còn selector riêng của trang.
+  assert.deepEqual(await bg.send({ type: "cosmetic", url: "https://www.other.com/", tokens: [".ad-box"], initial: true }), [".x"]);
+});
+
+test("chẩn đoán: nhận ra tài nguyên bị rule mẫu URL chặn, đúng trang áp dụng của rule", async () => {
+  const { context } = loadBackground();
+  const index = await context.rulesetBlockIndex();
+  const rulesets = (...args) => [...context.blockingRulesets(index, ...args)];
+  assert.deepEqual(rulesets("a.vn", "cdn.site.vn", ["/banner-qc/top.js"]), ["ads"]);
+  assert.deepEqual(rulesets("a.vn", "cdn.site.vn", ["/banner-qc/top.jsx"]), []);
+  assert.deepEqual(rulesets("a.vn", "i.site.vn", ["/x.png"]), []);
+  assert.deepEqual(rulesets("www.elsewhere.com", "i.site.vn", ["/x.png"]), ["ads"]);
+  assert.deepEqual(rulesets("a.vn", "www.popads.net", ["/"]), ["ads_custom"]);
 });
 
 test("privacyReport: phân nhóm theo chỉ mục tracker (khớp tên miền con) + rule riêng; trạng thái đã chặn/đã tải", async () => {
@@ -530,6 +548,91 @@ test("chặn luôn domain từ nhật ký (tab-under/tab mới): lưu chặn tab
   await assert.rejects(bg.send({ type: "blockPopupDomain", url: PAGE, domain: "m.truyenqqto.com" }), /chính trang/);
   await assert.rejects(bg.send({ type: "blockPopupDomain", url: PAGE, domain: "www.google.com" }), /dùng chung/);
   await assert.rejects(bg.send({ type: "blockPopupDomain", url: PAGE, domain: "" }), /không hợp lệ/);
+});
+
+test("tự ẩn: lưu cả lượt với id riêng; Hoàn tác xoá rule + ghi ngoại lệ, lượt sau không lưu lại", async () => {
+  const bg = loadBackground();
+  const rules = [{ selector: "div.ad-box", reason: "ad-keyword" }, { selector: "div.sponsor-x", reason: "banner-size" }];
+  await bg.send({ type: "savePicked", rules: [{ type: "hide", selector: "div.w-x", source: "manual" }] });
+  await bg.send({ type: "autoHide", url: PAGE, rules });
+  const site = () => bg.store["site:truyenqqto.com"];
+  assert.deepEqual(site().hide.map((r) => [r.selector, r.source]), [["div.w-x", "manual"], ["div.ad-box", "auto"], ["div.sponsor-x", "auto"]]);
+  assert.equal(new Set(site().hide.map((r) => r.id)).size, 3);
+
+  await bg.send({ type: "undoAutoHide", url: PAGE, selectors: ["div.ad-box", "div.w-x"] });
+  assert.deepEqual(site().hide.map((r) => r.selector), ["div.w-x", "div.sponsor-x"], "rule tự chọn không bị hoàn tác");
+  await bg.send({ type: "autoHide", url: PAGE, rules });
+  assert.deepEqual(site().hide.map((r) => r.selector), ["div.w-x", "div.sponsor-x"]);
+
+  // Xoá trong popup cũng không được tự ẩn lại.
+  await bg.send({ type: "deleteAllRules", host: "www.truyenqqto.com", scope: "site" });
+  await bg.send({ type: "autoHide", url: PAGE, rules });
+  assert.deepEqual(site().hide, []);
+});
+
+test("rule tự ẩn bản cũ không có id: xoá đúng rule được chọn", async () => {
+  const bg = loadBackground();
+  bg.store["site:truyenqqto.com"] = { hide: [{ selector: ".ad-a", source: "auto" }, { selector: ".ad-b", source: "auto" }], popupDomains: [], blockDomains: [] };
+  const { siteRules } = await bg.send({ type: "getTabState", tabId: 1, url: PAGE });
+  await bg.send({ type: "deleteRule", host: "www.truyenqqto.com", ruleId: siteRules.hide[1].id });
+  assert.deepEqual(bg.store["site:truyenqqto.com"].hide.map((r) => r.selector), [".ad-a"]);
+});
+
+test("tạm dừng trên trang: rule allowAllRequests ưu tiên cao nhất cho trang + tên miền dùng chung; bật lại thì gỡ", async () => {
+  const bg = loadBackground();
+  bg.store.aliases = { "truyenqqvn.com": "truyenqqto.com" };
+  await bg.send({ type: "setPaused", url: PAGE, on: true });
+  const pause = () => bg.dnr().filter((r) => r.action.type === "allowAllRequests");
+  assert.deepEqual(pause().map((r) => [r.condition.requestDomains, r.condition.resourceTypes]), [[["truyenqqto.com", "truyenqqvn.com"], ["main_frame"]]]);
+  assert.ok(bg.dnr().every((r) => r.action.type === "allowAllRequests" || r.priority < pause()[0].priority));
+  // Công tắc chung giữ nguyên: trang khác vẫn chặn.
+  assert.deepEqual(bg.rulesets(), ["ads", "ads_custom", "tracking"]);
+  assert.equal((await bg.send({ type: "getTabState", tabId: 1, url: PAGE })).features.ads, true);
+  await bg.send({ type: "setPaused", url: PAGE, on: false });
+  assert.deepEqual([pause(), bg.store["site:truyenqqto.com"].paused], [[], undefined]);
+  await assert.rejects(bg.send({ type: "setPaused", url: "about:blank", on: true }), /Không xác định/);
+});
+
+test("sao lưu: xuất rồi nhập vào máy trống khôi phục đủ; nhập lần hai không trùng; không xuất cài đặt/trạng thái tab", async () => {
+  const from = loadBackground();
+  await from.send({ type: "savePicked", rules: [
+    { type: "hide", selector: "div.w-overlay", structural: "body > div:nth-of-type(3)", unlockScroll: true, source: "manual" },
+    { type: "hide", selector: "a.ads-banner", scope: "global" },
+    { type: "block_domain", domain: "metrics.spy.io", feature: "tracking" }, { type: "block_popup_domain", domain: "click.adnet.io" },
+  ] });
+  await from.send({ type: "applyFix", url: PAGE, fix: { action: "allow_domain", domain: "img.manga-cdn.io" } });
+  await from.send({ type: "applyFix", url: PAGE, fix: { action: "unhide_selector", selector: ".reader" } });
+  await from.send({ type: "setPaused", url: PAGE, on: true });
+  Object.assign(from.store, { aliases: { "truyenqqvn.com": "truyenqqto.com" }, consentAccepted: true, "tab:1": { log: [] } });
+  const backup = await from.send({ type: "exportRules" });
+  assert.deepEqual(Object.keys(backup.data).sort(), ["aliases", "global", "site:truyenqqto.com"]);
+
+  const to = loadBackground();
+  assert.equal(await to.send({ type: "importRules", backup }), 4);
+  const bare = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === "id" || k === "createdAt" ? undefined : x)));
+  for (const key of ["aliases", "global", "site:truyenqqto.com"]) assert.deepEqual(bare(to.store[key]), bare(from.store[key]), key);
+  const total = to.dnr().length;
+  assert.equal(await to.send({ type: "importRules", backup }), 0);
+  assert.equal(to.dnr().length, total);
+});
+
+test("nhập: giữ rule đang có, bỏ dữ liệu hỏng/độc hại, từ chối file lạ", async () => {
+  const bg = loadBackground();
+  await bg.send({ type: "savePicked", rules: [{ type: "hide", selector: "div.mine" }] });
+  const file = (data) => ({ type: "importRules", backup: { app: "AdsBlocker", format: 1, data } });
+  const added = await bg.send(file({
+    global: { hide: [{ selector: "div.w-x" }, { selector: "body" }, null], popupDomains: [{ domain: "google.com" }] },
+    aliases: { "truyenqqto.com": "evil.com", "bad key": "x.com" },
+    "site:truyenqqto.com": { hide: [{ selector: "a{}body" }, { selector: "div.new" }], blockDomains: [{ domain: "truyenqqto.com" }], allowWidgets: ["toString"], paused: "yes" },
+    "site:not a site": { hide: [{ selector: "div.new" }] }, "tab:1": {}, consentAccepted: true,
+  }));
+  assert.equal(added, 1);
+  const site = bg.store["site:truyenqqto.com"];
+  assert.deepEqual([site.hide.map((r) => r.selector), site.blockDomains, site.allowWidgets, site.paused], [["div.mine", "div.new"], [], undefined, undefined]);
+  assert.deepEqual([bg.store.global.hide, bg.store.global.popupDomains, bg.store.aliases, bg.store.consentAccepted], [[], [], {}, undefined]);
+  for (const bad of [null, {}, { app: "AdsBlocker", format: 2, data: {} }]) {
+    await assert.rejects(bg.send({ type: "importRules", backup: bad }), /Không phải file sao lưu/);
+  }
 });
 
 test("chẩn đoán: tab-under bị chặn cũng tính vào 'Tab mới bị chặn' (cách sửa: cho trang mở tab mới)", async () => {

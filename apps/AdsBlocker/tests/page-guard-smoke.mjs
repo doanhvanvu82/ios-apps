@@ -84,7 +84,17 @@ const SEARCH = `<!doctype html><html><body style="margin:0"><div id="srp" style=
 </div></body></html>`;
 const SEARCH_RULE = `body > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1)`;
 
+// Hai khối đủ điểm tự ẩn (từ khoá quảng cáo + cỡ banner + tài nguyên từ domain quảng cáo) và nội dung thường.
+const AUTO = `<!doctype html><html><body style="margin:0">
+  <div class="ad-box" data-cfg="https://criteo.com/a" style="width:300px;height:250px">QC 1</div>
+  <div class="sponsor-box" data-cfg="https://criteo.com/b" style="width:300px;height:250px">QC 2</div>
+  <ins class="adsbygoogle" style="display:block;width:50px;height:50px"></ins>
+  <p id="text">${"Nội dung bài viết ".repeat(100)}</p></body></html>`;
+// Trang tạm dừng nhúng iframe tên miền khác: iframe cũng phải ngừng ẩn.
+const PAUSED = AUTO.replace("</body>", `<iframe src="https://auto.test/f"></iframe></body>`);
+
 const PAGES = {
+  "https://auto.test/f": AUTO, "https://paused.test/g": PAUSED,
   "https://news.test/a": NEWS, "https://news.test/real": "<p>Nội dung thật</p>",
   "https://ads.adnet.test/landing": "<p>QUẢNG CÁO</p>", "https://ads.adnet.test/l": "<p>QUẢNG CÁO</p>",
   "https://other.test/": "<p>Trang khác</p>", "https://blog.test/b": BLOG, "https://late.test/c": LATE,
@@ -97,6 +107,7 @@ const BROWSER_STUB = `
   window.__store = {
     "site:blog.test": { hide: [{ id: "1", selector: "div.aab-modal", unlockScroll: true }], popupDomains: [], blockDomains: [] },
     "site:late.test": { hide: [{ id: "2", selector: "div.aab-modal", unlockScroll: true }], popupDomains: [], blockDomains: [] },
+    "site:paused.test": { hide: [], popupDomains: [], blockDomains: [], paused: true },
     "site:search.test": { hide: [{ id: "3", selector: "div.never", structural: ${JSON.stringify(SEARCH_RULE)} }], popupDomains: [], blockDomains: [] },
     // Rule global cũ còn sót structural (dữ liệu storage từ bản trước) — không được ẩn trên mọi trang.
     "global": { hide: [{ id: "4", selector: "#siteNotice", structural: "body > div:nth-of-type(1)" }], popupDomains: [] },
@@ -155,6 +166,8 @@ class CDP {
 const profile = mkdtempSync(join(tmpdir(), "adsblocker-guard-"));
 const chrome = spawn(CHROME, [
   "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
+  // Iframe khác site nằm chung tiến trình → phiên CDP này đọc được context của nó.
+  "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process",
   "--no-first-run", "--window-size=800,600", "about:blank",
 ], { stdio: "ignore" });
 
@@ -323,6 +336,41 @@ try {
     assert.equal(await evaluate(`document.getElementById("gsr").hasAttribute("data-adsblocker-hidden")`), false);
     // Rule global có structural (dữ liệu cũ) cũng không được ẩn mọi trang.
     assert.equal(await evaluate(`document.querySelector("#siteNotice, #search").id`), "search");
+  });
+
+  const isoContext = (host) => cdp.events.filter((e) => e.method === "Runtime.executionContextCreated")
+    .map((e) => e.params.context).filter((c) => c.name === "adsblocker" && c.origin === `https://${host}`).pop().id;
+  const shown = (selector, contextId) => evaluate(`getComputedStyle(document.querySelector("${selector}")).display`, contextId);
+
+  await check("tự ẩn: chạy cả khi cấu hình đọc xong trước HTML, lưu một lượt; Hoàn tác hiện lại và không ẩn lại", async () => {
+    await open("https://auto.test/f");
+    const iso = isoContext("auto.test");
+    assert.deepEqual([await shown(".ad-box"), await shown(".sponsor-box"), await shown("#text")], ["none", "none", "block"]);
+    const saved = await evaluate(`__sent.filter((m) => m.type === "autoHide").map((m) => m.rules.map((r) => r.selector))`, iso);
+    assert.deepEqual(saved, [["div.ad-box", "div.sponsor-box"]]);
+    // Như background vừa lưu xong hai rule.
+    await evaluate(`browser.storage.local.set({ "site:auto.test": { hide: [{ id: "a", selector: "div.ad-box", source: "auto" },
+      { id: "b", selector: "div.sponsor-box", source: "auto" }], popupDomains: [], blockDomains: [] } })`, iso);
+    await sleep(200);
+    await tap("[data-adsblocker=autohide-badge] button");
+    assert.deepEqual([await shown(".ad-box"), await shown(".sponsor-box")], ["block", "block"]);
+    assert.deepEqual(await evaluate(`__sent.find((m) => m.type === "undoAutoHide").selectors`, iso), ["div.ad-box", "div.sponsor-box"]);
+  });
+
+  await check("trang tạm dừng: không ẩn, không tự ẩn, không chặn popup — cả trong iframe; bật lại là ẩn", async () => {
+    await open("https://paused.test/g");
+    const frame = isoContext("auto.test");
+    assert.equal(await evaluate("location.href", frame), "https://auto.test/f");
+    assert.deepEqual([await shown(".ad-box"), await shown(".adsbygoogle"), await shown(".adsbygoogle", frame)], ["block", "block", "block"]);
+    // Đếm lượt guard của extension chặn (không xét giá trị trả về: Chrome tự chặn window.open không có cú chạm).
+    const guardBlocks = () => evaluate(`(() => { let n = 0; const count = () => n++;
+      document.addEventListener("adsblocker:blocked", count); window.open("https://other.test/")?.close();
+      document.removeEventListener("adsblocker:blocked", count); return n; })()`);
+    assert.equal(await guardBlocks(), 0);
+    await evaluate(`browser.storage.local.set({ "site:paused.test": { hide: [], popupDomains: [], blockDomains: [] } })`, isoContext("paused.test"));
+    await sleep(300);
+    assert.equal(await shown(".adsbygoogle"), "none");
+    assert.equal(await guardBlocks(), 1);
   });
 } finally {
   chrome.kill();

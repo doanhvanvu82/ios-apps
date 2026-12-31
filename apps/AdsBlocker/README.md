@@ -46,6 +46,20 @@ rule động từ storage** (`rebuildDynamicRules`) theo tính năng đang bật
 | Chống theo dõi | ruleset `tracking`, xoá tham số, gỡ link bọc, chặn beacon, ô widget, rule domain "tracking" |
 | Chặn quảng cáo YouTube | toàn bộ mục *Quảng cáo YouTube* bên dưới (độc lập với Chặn quảng cáo) |
 
+**Tạm dừng trên trang này** (`site.paused`, `setPaused`): tắt mọi thứ ở trên cho riêng trang đó, cả iframe bên trong (`TOP_HOST` trong
+`content.js`) — rule DNR `allowAllRequests` priority 5 + content script coi như mọi tính năng tắt. Ngoại lệ: domain bạn đã chặn tab mới
+vẫn bị chặn khi điều hướng tới.
+
+### Tự ẩn (`content.js › autoHideHighScore`)
+
+Chỉ ở trang ngoài cùng, lúc HTML tải xong rồi mỗi 30 giây: ẩn khối điểm ≥ 4 có tài nguyên từ domain quảng cáo, lưu rule `source: "auto"`
+(selector theo vị trí thì chỉ ẩn, không lưu). **Hoàn tác** trên trang hoặc **Xoá** trong popup đều ghi ngoại lệ `unhide` để không tự ẩn lại.
+
+### Sao lưu rule (popup)
+
+Xuất JSON (`exportRules`: `global`, `aliases`, `site:*`) qua bảng chia sẻ hoặc sao chép; nhập (`importRules`) **gộp** vào rule đang có,
+mọi rule đi qua cùng bộ lọc với rule mới. Không chứa API key.
+
 ### Quảng cáo YouTube (Safari)
 
 Video quảng cáo tải từ cùng `googlevideo.com` với video thật nên không chặn ở tầng mạng được. Chỉ chạy trên `*.youtube.com`/`youtube-nocookie.com`:
@@ -76,7 +90,7 @@ Video quảng cáo tải từ cùng `googlevideo.com` với video thật nên kh
 1. Người dùng **mô tả vấn đề** ("ảnh truyện không hiện", "nút đăng nhập không bấm được"…).
 2. `content.js › diagnostics` thu dấu hiệu: ảnh lỗi, ảnh lazy-load chưa nạp, script/iframe/stylesheet có trong DOM mà không có
    trong resource timing (có thể bị chặn; ghi chú nếu bộ đệm timing ~250 mục đã đầy), khối đang bị extension ẩn (kèm số khối có ảnh/video).
-3. `background.js › buildCandidates` truy nguồn: domain → ruleset `ads`/`tracking`/`ads_custom` (tra tên miền cha trong file ruleset)
+3. `background.js › buildCandidates` truy nguồn: domain → ruleset `ads`/`tracking`/`ads_custom` (tra tên miền cha và mẫu URL trong file ruleset)
    hoặc rule của người dùng; selector → bộ lọc/có sẵn/rule riêng/rule mọi trang/cấu trúc; nhật ký chặn tab mới/gỡ lớp phủ.
    Mỗi nghi phạm kèm các cách sửa hợp lệ; domain tải lỗi không do extension vẫn được liệt kê nhưng không có cách sửa.
 4. **Chẩn đoán bằng AI** (`diagnose`, Swift): gửi vấn đề + dấu hiệu + nghi phạm (không ảnh/HTML) → Gemini trả `summary` + `fixes`;
@@ -87,8 +101,13 @@ Video quảng cáo tải từ cùng `googlevideo.com` với video thật nên kh
 ### Bộ lọc lúc build (`tools/build-filters.mjs`)
 
 `./build.sh` tải EasyList, ABPVN, EasyPrivacy (cache `.filters-cache/`, mất mạng thì dùng cache) → `WebExtension/filters/`.
-Chỉ nhận rule `||domain^$tuỳ-chọn` (≈90% rule mạng; regex/đường dẫn/`$redirect`/`$csp` bỏ qua) và gộp domain cùng điều kiện vào
-`requestDomains` (≤ 1000/rule) → ~480 rule thay vì ~93k, vì giới hạn rule tĩnh của Safari chưa rõ. Bộ lọc cập nhật mỗi lần build lại.
+Nhận rule `||domain^$tuỳ-chọn` (gộp vào `requestDomains`, ≤ 1000/rule) và mẫu URL (đường dẫn, `*`, `^`, `|` → `urlFilter`; Safari
+**bỏ qua khoá lạ** trong `condition`, sai tên khoá là chặn cả tên miền). `$badfilter` huỷ rule tương ứng, `$generichide` tắt ẩn phần tử
+chung trên trang đó (`cosmetic.json › noGeneric`). Bỏ qua: regex, `$rewrite`/`$redirect`/`$csp`, mẫu quá ngắn, `$popup` không gắn tên
+miền, rule chặn đường dẫn trên dịch vụ dùng chung (`google.com`, `cloudfront.net`…).
+
+WebKit bung mỗi domain thành một rule và từ chối **toàn bộ** danh sách khi quá 150.000 → script dừng build khi vượt
+`MAX_COMPILED_RULES`. Bộ lọc cập nhật mỗi lần build lại.
 
 ### Chọn quảng cáo để ẩn (`content/picker.js`)
 
@@ -171,11 +190,10 @@ tests/                         node:test cho logic thuần + smoke test Chrome h
 
 ```bash
 node --test tests/*.test.js        # validate.js, candidates.js, build-filters.mjs, background.js (node:vm + browser giả), BOM
-node tests/browser-smoke.mjs       # content script trên Chrome headless: overlay, click-hijack, snapshot, validate, rule,
-                                   # chế độ chọn (khung chứa, rộng/hẹp, Ẩn, structural, Ẩn bằng AI, Huỷ)
 node tests/youtube-smoke.mjs      # YouTube trên Chrome headless (CDP Fetch giả m.youtube.com): bỏ quảng cáo khỏi dữ liệu player, ẩn feed, tua/bỏ qua, công tắc
 node tests/popup-smoke.mjs [ảnh.png]  # popup với background giả: trạng thái đang xử lý / xong / lỗi của từng nút
-node tests/page-guard-smoke.mjs   # Chrome headless: chặn tab-under (click thật qua CDP Input), mở khoá cuộn sau khi ẩn hộp thoại
+node tests/page-guard-smoke.mjs   # Chrome headless: chặn tab-under (click thật qua CDP Input), mở khoá cuộn sau khi ẩn hộp thoại, tự ẩn + Hoàn tác, tạm dừng
+python3 tests/webkit-compile.py   # biên dịch bộ lọc đã sinh bằng WebKitGTK: rule sai/quá số lượng thì Safari cũng từ chối
 ```
 
 Không có Safari trên Linux, nên smoke test chạy bằng Chrome với `browser.*` giả lập. Những gì riêng của Safari

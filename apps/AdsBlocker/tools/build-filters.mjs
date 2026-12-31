@@ -4,8 +4,8 @@
 //
 //   node tools/build-filters.mjs            → tải bộ lọc (lỗi mạng thì dùng .filters-cache/), ghi WebExtension/filters/
 //
-// Chỉ nhận rule đơn giản `||domain^$tuỳ-chọn` (chiếm ~90% rule mạng); regex/đường dẫn/$redirect/$csp… bị bỏ qua.
-// Domain cùng điều kiện được gộp vào `requestDomains` → vài trăm rule thay vì ~90k (giới hạn rule tĩnh của Safari chưa rõ).
+// Nhận `||domain^$tuỳ-chọn` (chiếm ~90% rule mạng) và mẫu URL (đường dẫn, `*`, `^`, `|`); regex/$rewrite/$csp… bị bỏ qua.
+// Domain cùng điều kiện được gộp vào `requestDomains`, nhưng Safari bung lại mỗi domain một rule (xem MAX_COMPILED_RULES).
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,6 +24,8 @@ const SOURCES = {
 export const DOMAINS_PER_RULE = 1000;
 const LIST_BLOCK_PRIORITY = 1;
 const LIST_ALLOW_PRIORITY = 2;
+// WebKit gộp mọi ruleset + rule động thành một danh sách, quá 150.000 rule (sau khi bung) thì từ chối TẤT CẢ → chừa chỗ cho rule động.
+const MAX_COMPILED_RULES = 145000;
 
 // Tuỳ chọn ABP → resourceType của declarativeNetRequest. popup/document = mở/điều hướng tới trang đó (main_frame).
 const TYPE_MAP = {
@@ -32,44 +34,53 @@ const TYPE_MAP = {
   popup: "main_frame", document: "main_frame",
 };
 // Tuỳ chọn không ảnh hưởng việc chặn domain.
-const IGNORED_OPTIONS = new Set(["important", "match-case"]);
+const IGNORED_OPTIONS = new Set(["important"]);
 // Selector dùng cú pháp mở rộng của ABP/uBlock — CSS thường không hiểu.
 const EXTENDED_CSS = /:-abp-|:has-text\(|:contains\(|:xpath\(|:style\(|:matches-css|:upward\(|:remove\(|:watch-attr|:min-text-length|:matches-path|:others\(|:if\(|:if-not\(/;
 
 const DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/;
 
+// Phần tuỳ chọn cuối rule: "$script,domain=a.com|b.com" (dấu $ trong URL không khớp dạng này).
+const OPTIONS_RE = /^(.*?)\$(~?[a-z0-9-]+(?:=[^,]*)?(?:,~?[a-z0-9-]+(?:=[^,]*)?)*)$/i;
+// Mẫu ngắn hơn ("/ad", "|https://") khớp quá nhiều URL → chỉ nhận khi rule giới hạn ở vài trang.
+const MIN_PATTERN_CHARS = 4;
+
 /**
  * Parse rule mạng ABP → { domain, allow, condition } hoặc null nếu không hỗ trợ.
- * Hỗ trợ:
- *   ||domain^$options                    (domain thuần)
- *   ||domain/path^$options               (có path đơn giản → urlFilterContains)
- *   @@||domain^$options                  (ngoại lệ allow)
- *   @@||domain/path^$options             (ngoại lệ allow có path)
- *   $third-party, $first-party, $domain=a.com|~b.com, $script,$image,...
- * Không hỗ trợ: regex, $redirect, $csp, $removeparam, $all, $popup, $document...
- * condition chỉ chứa khoá DNR (trừ requestDomains; gộp sau khi parse xong).
+ * Hỗ trợ (thêm "@@" ở đầu = ngoại lệ):
+ *   ||domain^$options          → domain (gộp vào requestDomains)
+ *   mẫu URL khác, $options     → condition.urlFilter, domain = null (cú pháp | || * ^ của ABP và DNR giống nhau)
+ *   $options,domain=a.com      → mọi request của vài trang: không domain, không urlFilter
+ *   $third-party, $first-party, $domain=a.com|~b.com, $match-case, $script,$image,...
+ * Không hỗ trợ: regex, $rewrite, $csp, $removeparam, $all... ($generichide xử lý ở buildCosmetic)
+ * condition chỉ chứa khoá DNR (trừ requestDomains; gộp sau khi parse xong). Safari BỎ QUA khoá lạ thay vì báo lỗi:
+ * sai tên khoá giới hạn đường dẫn → rule chặn cả tên miền.
  */
 export function parseNetworkRule(line) {
   const text = line.trim();
   if (!text || text.startsWith("!")) return null;
   const allow = text.startsWith("@@");
   const core = allow ? text.slice(2) : text;
-  // ||domain^$options  hoặc  ||domain/path^$options
-  const m = /^\|\|([a-z0-9.-]+)(?:\/([^$#\s]+))?\^(?:\$(.+))?$/i.exec(core);
-  if (!m) return null;
-  const domain = m[1].toLowerCase();
-  if (!DOMAIN_RE.test(domain)) return null;
-  const path = m[2] ? m[2].toLowerCase() : null;
+  if (/#[@?$%]*#/.test(core)) return null;
+  const [, rawPattern, options] = OPTIONS_RE.exec(core) || [null, core, ""];
+  // Regex, khoảng trắng, chữ ngoài ASCII: Safari không nhận trong urlFilter.
+  if (/^\/.*\/$/.test(rawPattern) || /[^\x21-\x7e]/.test(rawPattern)) return null;
+  const pattern = rawPattern.replace(/^\*+|\*+$/g, "");
+  const whole = /^\|\|([^/^*|:]+)\^$/.exec(pattern);
+  const domain = whole && DOMAIN_RE.test(whole[1].toLowerCase()) ? whole[1].toLowerCase() : null;
 
   const condition = {};
   const types = [];
   const excludedTypes = [];
-  for (const raw of (m[3] || "").split(",").filter(Boolean)) {
+  let matchCase = false;
+  for (const raw of options.split(",").filter(Boolean)) {
     const [name, value] = raw.split("=");
     const negated = name.startsWith("~");
     const key = name.replace(/^~/, "");
     if (IGNORED_OPTIONS.has(key)) continue;
-    if (key === "third-party" || key === "3p") {
+    if (key === "match-case") {
+      matchCase = !negated;
+    } else if (key === "third-party" || key === "3p") {
       condition.domainType = negated ? "firstParty" : "thirdParty";
     } else if (key === "first-party" || key === "1p") {
       condition.domainType = negated ? "thirdParty" : "firstParty";
@@ -78,30 +89,50 @@ export function parseNetworkRule(line) {
       const exclude = [];
       for (const d of value.split("|")) {
         const n = d.replace(/^~/, "").toLowerCase();
-        if (!DOMAIN_RE.test(n)) return null;
-        (d.startsWith("~") ? exclude : include).push(n);
+        // "google.*": bỏ một trang được nhắm chỉ làm rule hẹp lại; bỏ một trang được loại trừ thì chặn nhầm trang đó.
+        if (DOMAIN_RE.test(n)) (d.startsWith("~") ? exclude : include).push(n);
+        else if (d.startsWith("~")) return null;
       }
+      if (!include.length && !exclude.length) return null;
+      if (!include.length && value.split("|").some((d) => !d.startsWith("~"))) return null;
       if (include.length) condition.initiatorDomains = include.sort();
       if (exclude.length) condition.excludedInitiatorDomains = exclude.sort();
     } else if (TYPE_MAP[key]) {
       (negated ? excludedTypes : types).push(TYPE_MAP[key]);
     } else {
-      // Tuỳ chọn không hỗ trợ (regex, redirect, csp, removeparam, all, popup, document...) → bỏ rule
+      // Tuỳ chọn không hỗ trợ (rewrite, csp, removeparam, all, generichide...) → bỏ rule
       return null;
     }
   }
-  if (types.length) condition.resourceTypes = [...new Set(types)].sort();
-  if (excludedTypes.length) condition.excludedResourceTypes = [...new Set(excludedTypes)].sort();
-  // Path đơn giản → urlFilterContains (DNR hỗ trợ từ Safari 15.4).
-  // KHÔNG áp path cho domain dịch vụ dùng chung (google.com, googleapis.com, gstatic.com...):
-  // ||google.com/log^$domain=~accounts.google.com của EasyPrivacy chặn mọi URL google.com chứa "log"
-  // (search gọi async/log, RPC chứa log...) → trang tìm kiếm Google trắng màn hình. Bỏ cả rule (không
-  // chỉ bỏ path: còn lại sẽ thành chặn cả google.com). Chặn cả domain là làm hỏng dịch vụ.
-  if (path) {
-    if (isProtectedDomain(domain)) return null;
-    condition.urlFilterContains = path;
-  }
+  // $popup với mẫu không gắn tên miền: DNR không phân biệt tab mới với điều hướng thường → sẽ chặn cả việc mở trang.
+  const wanted = pattern.startsWith("||") ? types : types.filter((t) => t !== "main_frame");
+  if (types.length && !wanted.length) return null;
+  // Safari báo lỗi rule có cả hai khoá; loại đã liệt kê thì khoá loại trừ thừa.
+  if (wanted.length) condition.resourceTypes = [...new Set(wanted)].sort();
+  // Có khoá loại trừ thì DNR tính cả main_frame (ABP thì không): "$~image" sẽ chặn luôn việc mở trang.
+  else if (excludedTypes.length) condition.excludedResourceTypes = [...new Set([...excludedTypes, "main_frame"])].sort();
+  if (domain) return { domain, allow, condition };
+
+  const chars = pattern.replace(/^\|?https?:\/\//i, "").replace(/[^a-z0-9]/gi, "").length;
+  if (chars < MIN_PATTERN_CHARS && !condition.initiatorDomains) return null;
+  // Bỏ hẳn rule chặn đường dẫn trên domain dịch vụ dùng chung (google.com, gstatic.com...): lợi ít, hỏng thì hỏng nhiều trang.
+  const host = /^\|\|([a-z0-9.-]+)/i.exec(pattern);
+  if (!allow && host && isProtectedDomain(host[1].toLowerCase())) return null;
+  if (pattern) condition.urlFilter = matchCase ? pattern : pattern.toLowerCase();
+  if (pattern && matchCase) condition.isUrlFilterCaseSensitive = true;
   return { domain, allow, condition };
+}
+
+/** Mọi rule mạng dùng được trong các danh sách, trừ rule bị `$badfilter` huỷ. */
+export function parseNetworkLines(lines) {
+  const bad = new Set(lines.filter((l) => /[$,]badfilter\b/.test(l)).map((l) => l.trim().replace(/,badfilter\b|badfilter,/, "").replace(/\$badfilter$/, "")));
+  return lines.filter((l) => !bad.has(l.trim())).map(parseNetworkRule).filter(Boolean);
+}
+
+/** Số rule WebKit thật sự biên dịch: mỗi request domain một rule; có cả hai loại trang nhắm/loại trừ thì gấp đôi. */
+export function compiledCount(rules) {
+  return rules.reduce((n, { condition: c }) =>
+    n + (c.requestDomains || [1]).length * (c.initiatorDomains && c.excludedInitiatorDomains ? 2 : 1), 0);
 }
 
 // Domain dịch vụ dùng chung (cùng danh sách với rules/validate.js): rule có path trên đó dễ chặn oan.
@@ -116,17 +147,16 @@ function isProtectedDomain(domain) {
 }
 
 /** Gộp các rule cùng hành động + điều kiện thành rule DNR với requestDomains (≤ DOMAINS_PER_RULE domain/rule).
- * Rule có urlFilterContains không gộp domain (mỗi domain một rule). */
+ * Rule không có domain (mẫu URL, hoặc mọi request của vài trang) đứng riêng. */
 export function groupNetworkRules(parsed, firstId = 1) {
   const groups = new Map();
-  const standalone = [];
+  const standalone = new Map();
   for (const rule of parsed) {
-    // Rule có urlFilterContains (path) không gộp requestDomains → rule riêng cho từng domain.
-    if (rule.condition.urlFilterContains) {
-      standalone.push(rule);
+    const key = JSON.stringify([rule.allow, rule.condition]);
+    if (!rule.domain) {
+      standalone.set(key, rule);
       continue;
     }
-    const key = JSON.stringify([rule.allow, rule.condition]);
     if (!groups.has(key)) groups.set(key, { allow: rule.allow, condition: rule.condition, domains: new Set() });
     groups.get(key).domains.add(rule.domain);
   }
@@ -143,14 +173,18 @@ export function groupNetworkRules(parsed, firstId = 1) {
       });
     }
   }
-  // Rule có path: mỗi domain một rule (DNR không gộp urlFilterContains với requestDomains khác domain).
-  for (const rule of standalone) {
-    rules.push({
-      id: id++,
-      priority: rule.allow ? LIST_ALLOW_PRIORITY : LIST_BLOCK_PRIORITY,
-      action: { type: rule.allow ? "allow" : "block" },
-      condition: { ...rule.condition, requestDomains: [rule.domain] },
-    });
+  for (const { allow, condition } of standalone.values()) {
+    // "^" của Safari không khớp cuối URL (khác Chrome/ABP) → thêm bản neo cuối "|".
+    const { urlFilter } = condition;
+    const variants = urlFilter?.endsWith("^") ? [condition, { ...condition, urlFilter: urlFilter.replace(/\^$/, "|") }] : [condition];
+    for (const variant of variants) {
+      rules.push({
+        id: id++,
+        priority: allow ? LIST_ALLOW_PRIORITY : LIST_BLOCK_PRIORITY,
+        action: { type: allow ? "allow" : "block" },
+        condition: variant,
+      });
+    }
   }
   return rules;
 }
@@ -176,12 +210,16 @@ export function buildCosmetic(lines) {
   const genericExceptions = new Set();
   const byDomain = new Map();
   const exceptions = new Map();
+  // Trang mà bộ lọc yêu cầu không ẩn theo selector chung (thường vì trang dò trình chặn quảng cáo).
+  const noGeneric = new Set();
   const add = (map, key, value) => {
     if (!map.has(key)) map.set(key, new Set());
     map.get(key).add(value);
   };
 
   for (const line of lines) {
+    const hide = /^@@\|\|([a-z0-9.-]+)\^?\$(?:generichide|elemhide)$/i.exec(line.trim());
+    if (hide) noGeneric.add(hide[1].toLowerCase());
     const m = /^([^#]*)(##|#@#)(.+)$/.exec(line.trim());
     if (!m || line.startsWith("!")) continue;
     const [, domainPart, sep, selector] = m;
@@ -211,7 +249,7 @@ export function buildCosmetic(lines) {
     else genericAlways.push(selector);
   }
   const toObject = (map) => Object.fromEntries([...map].sort().map(([k, v]) => [k, [...v].sort()]));
-  return { genericByToken, genericAlways, byDomain: toObject(byDomain), exceptions: toObject(exceptions) };
+  return { genericByToken, genericAlways, byDomain: toObject(byDomain), exceptions: toObject(exceptions), noGeneric: [...noGeneric].sort() };
 }
 
 /** Dòng danh sách tự soạn: "domain" mỗi dòng, "#" là chú thích. */
@@ -255,7 +293,13 @@ async function fetchList(name, url) {
   }
 }
 
-const networkLines = (text) => text.split("\n").map(parseNetworkRule).filter(Boolean);
+// Ngoại lệ bù cho chỗ bộ lọc gốc đã cũ.
+const EXTRA_EXCEPTIONS = [
+  // ABPVN chặn script /core/ trên các báo này, chỉ chừa player.sohatv.vn; trình phát video nay nằm ở cdn-*.sohatv.vn.
+  "@@||sohatv.vn/*/player/resource/$script,domain=cafef.vn|gamek.vn|genk.vn|kenh14.vn|thanhnien.vn",
+].join("\n");
+
+const networkLines = (...texts) => parseNetworkLines(texts.flatMap((text) => text.split("\n")));
 
 async function main() {
   const texts = {};
@@ -265,7 +309,7 @@ async function main() {
   const fingerprinting = custom("fingerprinting.txt");
   const socialRules = JSON.parse(readFileSync(join(LISTS, "social.json"), "utf8"));
 
-  const adParsed = [...networkLines(texts.easylist), ...networkLines(texts.abpvn)];
+  const adParsed = networkLines(texts.easylist, texts.abpvn, EXTRA_EXCEPTIONS);
   const trackParsed = [
     ...networkLines(texts.easyprivacy),
     ...[...sessionReplay, ...fingerprinting].map((domain) => ({ domain, allow: false, condition: { domainType: "thirdParty" } })),
@@ -283,7 +327,7 @@ async function main() {
   }
 
   const cosmetic = buildCosmetic([...texts.easylist.split("\n"), ...texts.abpvn.split("\n")]);
-  const plainBlocked = (parsed) => parsed.filter((r) => !r.allow && !r.condition.initiatorDomains).map((r) => r.domain);
+  const plainBlocked = (parsed) => parsed.filter((r) => !r.allow && r.domain && !r.condition.initiatorDomains).map((r) => r.domain);
   const trackerIndex = buildTrackerIndex({
     ads: plainBlocked(adParsed),
     analytics: plainBlocked(networkLines(texts.easyprivacy)),
@@ -292,13 +336,17 @@ async function main() {
     social: socialRules.domains,
   });
 
+  const compiled = compiledCount(ads) + compiledCount(tracking);
+  if (compiled > MAX_COMPILED_RULES) {
+    throw new Error(`Bộ lọc bung ra ${compiled} rule (> ${MAX_COMPILED_RULES}): Safari sẽ từ chối toàn bộ. Bỏ bớt danh sách.`);
+  }
+
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, "ads_network.json"), JSON.stringify(ads));
   writeFileSync(join(OUT, "tracking_network.json"), JSON.stringify(tracking));
   writeFileSync(join(OUT, "cosmetic.json"), JSON.stringify(cosmetic));
   writeFileSync(join(OUT, "tracker_index.json"), JSON.stringify(trackerIndex));
-  const count = (rules) => rules.reduce((n, r) => n + (r.condition.requestDomains || [1]).length, 0);
-  console.log(`✅ Bộ lọc: quảng cáo ${ads.length} rule (${count(ads)} domain), theo dõi ${tracking.length} rule (${count(tracking)} domain), ` +
+  console.log(`✅ Bộ lọc: quảng cáo ${compiledCount(ads)} rule, theo dõi ${compiledCount(tracking)} rule (tổng ${compiled}/${MAX_COMPILED_RULES}), ` +
     `ẩn phần tử ${Object.values(cosmetic.genericByToken).flat().length + cosmetic.genericAlways.length} chung + ` +
     `${Object.keys(cosmetic.byDomain).length} trang, chỉ mục tracker ${Object.values(trackerIndex).flat().length} domain`);
 }

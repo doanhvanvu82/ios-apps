@@ -92,6 +92,9 @@ const BROWSER_STUB = `
             return reply(null);
           case "removeException": bg.removed = m.kind; bg.siteRules.allowDomains = []; return reply(null);
           case "blockPopupDomain": bg.globalRules.popupDomains.push({ id: "p1", domain: m.domain }); return reply(m.domain);
+          case "setPaused": bg.siteRules.paused = m.on || undefined; return reply(null);
+          case "exportRules": return reply({ app: "AdsBlocker", format: 1, data: { global: {} } });
+          case "importRules": bg.imported = m.backup; return reply(2);
           case "setUnlockScroll": bg.siteRules.unlockScroll = m.on || undefined; return reply(null);
           case "deleteRule":
             bg.siteRules.hide = bg.siteRules.hide.filter((r) => r.id !== m.ruleId);
@@ -401,6 +404,40 @@ try {
     await page(`document.getElementById("unlock-scroll").click()`);
     await waitFor(`document.getElementById("unlock-scroll").textContent === "Mở khoá cuộn trang này"`);
     assert.equal(await page(`window.__bg.siteRules.unlockScroll`), undefined);
+  });
+
+  await check("Tạm dừng trên trang này: khoá Chọn/Quét kèm lý do, công tắc chung giữ nguyên; Bật lại mở khoá", async () => {
+    await page(`document.getElementById("pause").click()`);
+    await waitFor(`document.getElementById("pause").textContent === "Bật lại trên trang này"`);
+    assert.equal(await page(`document.getElementById("pick").disabled && document.getElementById("scan").disabled`), true);
+    assert.equal(await text("pick-status"), "Đang tạm dừng trên trang này.");
+    assert.equal(await page(`document.getElementById("feature-ads").checked`), true);
+    await waitFor(`!document.getElementById("pause").disabled`);
+    await page(`document.getElementById("pause").click()`);
+    await waitFor(`!document.getElementById("pick").disabled`);
+    assert.equal(await text("pick-status"), "");
+  });
+
+  await check("Sao lưu: mở mục là xuất được; nhập từ file, JSON hỏng thì báo lỗi và giữ nội dung", async () => {
+    await page(`document.getElementById("backup-box").open = true`);
+    await waitFor(`!document.getElementById("backup-save").disabled`);
+    await page(`navigator.canShare = () => true; navigator.share = async ({ files }) => { window.__shared = [files[0].name, await files[0].text()]; };
+      document.getElementById("backup-save").click()`);
+    await waitFor(`window.__shared && document.getElementById("backup-status").classList.contains("ok")`);
+    const [name, json] = await page(`window.__shared`);
+    assert.match(name, /^AdsBlocker-rule-[\d-]+\.json$/);
+    assert.equal(JSON.parse(json).app, "AdsBlocker");
+
+    await page(`document.getElementById("backup-text").value = "{hỏng"; document.getElementById("backup-import").click()`);
+    await waitFor(`document.getElementById("import-status").classList.contains("err")`);
+    assert.equal(await page(`document.getElementById("backup-text").value`), "{hỏng");
+    await waitFor(`!document.getElementById("backup-import").disabled`);
+    await page(`(() => { const dt = new DataTransfer(); dt.items.add(new File([window.__shared[1]], "b.json"));
+      const f = document.getElementById("backup-file"); f.files = dt.files; f.dispatchEvent(new Event("change")); })()`);
+    await waitFor(`document.getElementById("import-status").textContent.includes("b.json")`);
+    await page(`document.getElementById("backup-import").click()`);
+    await waitFor(`document.getElementById("import-status").classList.contains("ok")`);
+    assert.equal(await page(`window.__bg.imported.app`), "AdsBlocker");
   });
 
   if (SHOT) {

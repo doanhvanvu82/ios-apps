@@ -25,9 +25,11 @@
 
   async function loadConfig() {
     const { features, aliases } = await browser.storage.local.get(["features", "aliases"]);
-    trackingOn = !features || features.tracking !== false;
     const key = "site:" + resolveSite(siteKey(location.hostname), aliases);
-    allowedWidgets = ((await browser.storage.local.get(key))[key] || {}).allowWidgets || [];
+    const topKey = "site:" + resolveSite(siteKey(globalThis.AdsBlockerContent.TOP_HOST), aliases);
+    const data = await browser.storage.local.get([key, topKey]);
+    trackingOn = (!features || features.tracking !== false) && !data[topKey]?.paused;
+    allowedWidgets = (data[key] || {}).allowWidgets || [];
     if (!trackingOn) return;
     cleanAddressBar();
     scanWidgets();
