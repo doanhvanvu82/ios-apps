@@ -32,7 +32,8 @@ App hiện có: `apps/GameHub` (chơi game PC trên iPhone — chỉ game chơi 
 `apps/AdsBlocker` (Safari Web Extension chặn quảng cáo),
 `apps/Mangalate` (Safari Web Extension dịch truyện tranh: Vision OCR trên máy, chỉ gửi text lên Gemini, dán bản dịch
 đè lên bong bóng thoại),
-`apps/MyDrive` (client Google Drive: upload nền bằng background URLSession, đồng bộ thư mục).
+`apps/MyDrive` (client Google Drive: upload nền bằng background URLSession, đồng bộ thư mục),
+`apps/MoneyLog` (ghi thu chi: đơn giá × số lượng, thành tiền thực tế; test logic trên Linux: `tools/logic-test/run.sh`).
 
 Mod: `mods/youtube` (chặn quảng cáo + phát nền/PiP cho YouTube 21.44.4: tiêm dylib ObjC++ vào IPA đã giải mã).
 Mod cần IPA gốc (không nằm trong repo): `IPA=/đường/dẫn/…` hoặc `IPA_URL=…` (file `mods/<mod>/source.env`, không commit).

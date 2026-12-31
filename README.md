@@ -15,6 +15,7 @@ https://raw.githubusercontent.com/doanhvanvu82/ios-apps/main/source/source.json
 | [GameHub](apps/GameHub) | `vn.vudv.gamehub` | Chơi game PC (Unity/Godot/Ren'Py/KiriKiri/Flash) trên iPhone |
 | [Mangalate](apps/Mangalate) | `vn.vudv.mangalate` | Safari Web Extension dịch truyện tranh (Vision OCR + Gemini) |
 | [MyDrive](apps/MyDrive) | `vn.vudv.mydrive` | Client Google Drive: upload nền (background URLSession), đồng bộ thư mục |
+| [MoneyLog](apps/MoneyLog) | `vn.vudv.moneylog` | Ghi thu chi theo đơn giá × số lượng, có thành tiền thực tế |
 
 ## Mod
 

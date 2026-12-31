@@ -1,0 +1,4 @@
+version: 1
+bundleID: vn.vudv.moneylog
+infoPath: Info.plist
+product: MoneyLog
